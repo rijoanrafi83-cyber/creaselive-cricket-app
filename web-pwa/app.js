@@ -9,14 +9,14 @@ import { getFirestore } from "https://www.gstatic.com/firebasejs/11.4.0/firebase
 import { FIREBASE_CONFIG, FIRESTORE_DATABASE_ID } from "./firebase-config.js";
 import { I18N, LANGUAGES, SHOT_ZONES, computeCareerBadges } from "./i18n.js";
 import {
-  decodeSnapshot, encodeSnapshot, oversText, runRate, extrasTotal, activeInnings,
+  decodeSnapshot, encodeSnapshot, oversText, runRate, extrasTotal, activeInnings, maxWicketsFor,
   safeId, makeCode, appendPlayerIfMissing, ensureBatter, ensureBowler,
   powerplayPhase, requiredRunRate, projectedScore, projectedScoreMatrix,
-  winProbabilityBatting, computeMvpLeaderboard, expandLegacyDismissals,
+  winProbabilityBatting, formatLiveResultText, computeMvpLeaderboard, expandLegacyDismissals,
   renamePlayerInSnapshot, createInitialSnapshot, computeDelivery
 } from "./engine.js";
 import {
-  el, svgIcon, livePulseBadge, ballPill, currentOverStrip, winProbabilityBar,
+  el, svgIcon, googleIcon, livePulseBadge, ballPill, currentOverStrip, winProbabilityBar,
   wagonWheelChart, partnershipBarsChart, manhattanBarChart, wormLineChart,
   shareCareerCard
 } from "./charts.js";
@@ -53,6 +53,7 @@ const state = {
   tab: "matches", // matches | score | feed | stream | profile
   feedSub: "commentary", // commentary | scorecard | analytics
   commFilter: "ALL", // ALL | WICKETS | BOUNDARIES | MILESTONES | EXTRAS
+  commInnings: "ALL", // ALL | 1 | 2
   matchFilter: "ALL", // ALL | LIVE | COMPLETED | T20I | ODI | TEST
   searchQuery: "",
   scorecardInnings: 1,
@@ -81,6 +82,9 @@ let unsubBalls = null;
 let unsubProfile = null;
 let toastTimer = null;
 let bannerTimer = null;
+let persistentVideoEl = null;
+let persistentVideoUrl = "";
+let persistentVideoError = false;
 
 const t = () => I18N[state.appLang] || I18N.en;
 const currentMatch = () => state.matches.find((m) => m.id === state.activeMatchId) || null;
@@ -122,7 +126,13 @@ function showBannerAlert(title, body, isWicket = false) {
     navigator.vibrate(isWicket ? [90, 50, 90] : [45]);
   }
   if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-    try { new Notification(title, { body, icon: "./icons/icon-192.png" }); } catch (_) {}
+    if (navigator.serviceWorker?.ready) {
+      navigator.serviceWorker.ready
+        .then((reg) => reg.showNotification(title, { body, icon: "./icons/icon-192.png", tag: "creaslive-alert" }))
+        .catch(() => { try { new Notification(title, { body, icon: "./icons/icon-192.png" }); } catch (_) {} });
+    } else {
+      try { new Notification(title, { body, icon: "./icons/icon-192.png" }); } catch (_) {}
+    }
   }
 }
 
@@ -198,24 +208,41 @@ function startDataSubscriptions() {
   }, (err) => showToast(err.message || "Matches sync error"));
 }
 
+function friendlyAuthError(err) {
+  const code = err?.code || "";
+  if (code === "auth/unauthorized-domain") {
+    return state.appLang === "bn"
+      ? "এই ডোমেইনটি Firebase Authorized Domains-এ যোগ করা হয়নি।"
+      : "This domain is not added in Firebase Authorized Domains.";
+  }
+  if (code === "auth/network-request-failed") {
+    return state.appLang === "bn"
+      ? "ইন্টারনেট সংযোগ নেই। গেস্ট মোডে অফলাইনে ব্যবহার করতে পারেন।"
+      : "Network error. You can continue offline in Guest Mode.";
+  }
+  if (code === "auth/web-storage-unsupported") {
+    return state.appLang === "bn"
+      ? "এই ব্রাউজারে কুকি/স্টোরেজ ব্লক আছে। Safari-তে খুলে সাইন ইন করুন বা গেস্ট মোড ব্যবহার করুন।"
+      : "Browser storage/cookies are blocked. Open in Safari to sign in or use Guest Mode.";
+  }
+  return err?.message || "Google Sign-In failed";
+}
+
 async function handleGoogleSignIn() {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
   try {
-    if (isStandaloneIos()) {
-      await signInWithRedirect(auth, provider);
-      return;
-    }
+    // Try popup first even on iOS 16.4+ PWAs: cross-origin signInWithRedirect drops silently under Safari ITP
     await signInWithPopup(auth, provider);
   } catch (err) {
     if (err?.code === "auth/popup-blocked" || err?.code === "auth/operation-not-supported-in-this-environment") {
       try {
         await signInWithRedirect(auth, provider);
       } catch (e2) {
-        showToast(e2.message || "Sign-in failed");
+        showToast(friendlyAuthError(e2));
       }
-    } else if (err?.code !== "auth/popup-closed-by-user") {
-      showToast(err.message || "Google Sign-In failed");
+    } else if (err?.code !== "auth/popup-closed-by-user" && err?.code !== "auth/cancelled-popup-request") {
+      showToast(friendlyAuthError(err));
     }
   }
 }
@@ -246,8 +273,10 @@ async function handleSignOutOrExitGuest() {
 
 // ---------- Match & Scoring Actions ----------
 async function performCreateMatch(form) {
+  if (state.busy) return;
   const uid = state.isGuest ? "guest" : state.user?.uid;
   if (!uid) return;
+  state.busy = true;
   const matchId = safeId();
   const snap = createInitialSnapshot(form);
   const i1 = snap.innings1;
@@ -276,11 +305,14 @@ async function performCreateMatch(form) {
     state.tab = "score";
     state.scorecardInnings = 1;
     state.analyticsInnings = 1;
+    state.commInnings = "ALL";
     subscribeBallsForActive();
     showToast("Match created!");
     render();
   } catch (err) {
     showToast(err.message || "Could not create match");
+  } finally {
+    state.busy = false;
   }
 }
 
@@ -332,7 +364,7 @@ async function performDelivery(input) {
 
 async function performUndo() {
   const m = currentMatch();
-  if (!m || m.status === "COMPLETED") return;
+  if (!m || m.status === "COMPLETED" || state.busy) return;
   const snap = decodeSnapshot(m.snapshotJson);
   if (!snap || !snap.history?.length) { showToast("Nothing to undo"); return; }
   const prevRaw = snap.history[snap.history.length - 1];
@@ -342,7 +374,6 @@ async function performUndo() {
 
   const i1 = prevSnap.innings1;
   const i2 = prevSnap.innings2;
-  const curInn = activeInnings(prevSnap);
   const restored = {
     status: "LIVE",
     currentInnings: prevSnap.activeInningsNumber,
@@ -350,11 +381,12 @@ async function performUndo() {
     innings2Score: i2 ? i2.r : 0, innings2Wickets: i2 ? i2.w : 0, innings2Balls: i2 ? i2.lb : 0,
     innings2Team: i2 ? i2.bt : i1.blt,
     target: prevSnap.activeInningsNumber === 2 ? i1.r + 1 : 0,
-    resultText: `${prevSnap.activeInningsNumber === 2 ? "2nd" : "1st"} Innings • ${curInn.bt} ${curInn.r}/${curInn.w} (${oversText(curInn.lb)})`,
+    resultText: formatLiveResultText(m, prevSnap),
     snapshotJson: encodeSnapshot(prevSnap)
   };
   const delBallId = `b_${String(Math.max(1, (snap.nextSequence || 2) - 1)).padStart(6, "0")}`;
   const uid = state.isGuest ? "guest" : state.user?.uid;
+  state.busy = true;
   try {
     const res = await undoDelivery(db, uid, state.isGuest, m.id, restored, delBallId);
     if (res) { state.matches = res.matches; state.balls = res.balls; }
@@ -362,6 +394,8 @@ async function performUndo() {
     render();
   } catch (err) {
     showToast(err.message || "Undo failed");
+  } finally {
+    state.busy = false;
   }
 }
 
@@ -469,8 +503,9 @@ function promptEndInnings(m, snap) {
         });
       } else {
         const tVal = Number(m.target || 0);
+        const maxW = maxWicketsFor(next);
         let resText = "Match Ended";
-        if (tVal > 0 && inn.r >= tVal) resText = `${inn.bt} won by ${Math.max(0, 10 - inn.w)} wickets`;
+        if (tVal > 0 && inn.r >= tVal) resText = `${inn.bt} won by ${Math.max(0, maxW - inn.w)} wicket${maxW - inn.w === 1 ? "" : "s"}`;
         else if (tVal > 0 && inn.r === tVal - 1) resText = "Match Tied!";
         else if (tVal > 0) resText = `${inn.blt} won by ${tVal - 1 - inn.r} runs`;
         await saveSnapshotPatch(m, next, { status: "COMPLETED", resultText: resText });
@@ -580,39 +615,48 @@ function renderAuthScreen() {
   );
 
   const feats = [
-    ["trophy", tr.featRules, tr.featRulesSub],
-    ["tv", tr.featStream, tr.featStreamSub],
-    ["bell", tr.featAlerts, tr.featAlertsSub],
-    ["profile", tr.featStats, tr.featStatsSub]
+    ["cricket", "emerald", tr.featRules, tr.featRulesSub],
+    ["tvLive", "cyan", tr.featStream, tr.featStreamSub],
+    ["bellActive", "amber", tr.featAlerts, tr.featAlertsSub],
+    ["stats", "teal", tr.featStats, tr.featStatsSub]
   ];
 
   return el("div", { className: "auth-screen" }, [
     el("img", { src: "./images/img_match_pitch.jpg", alt: "International cricket pitch at dusk", className: "auth-bg-img" }),
     el("div", { className: "auth-bg-scrim" }),
+    el("div", { className: "auth-ambient-glow", "aria-hidden": "true" }),
     el("div", { className: "auth-inner" }, [
       langRow,
       el("div", { className: "auth-hero" }, [
-        el("div", { className: "auth-logo-tile" }, [
-          el("img", { src: "./icons/icon-192.png", alt: "CreaseLive logo" })
+        el("div", { className: "auth-logo-wrap" }, [
+          el("div", { className: "auth-logo-tile" }, [
+            el("img", { src: "./icons/icon-192.png", alt: "CreaseLive logo" })
+          ])
+        ]),
+        el("span", { className: "auth-eyebrow" }, [
+          el("span", { className: "auth-eyebrow-dot" }),
+          el("span", { text: "PRO • MCC INTERNATIONAL SCORER" })
         ]),
         el("h1", { className: "auth-title", text: "CREASELIVE" }),
         el("p", { className: "auth-sub", text: tr.tagline })
       ]),
       el("div", { className: "auth-features" },
-        feats.map(([ic, title, sub]) => el("div", { className: "auth-feat-row" }, [
-          el("span", { className: "auth-feat-icon-box" }, [svgIcon(ic, 19)]),
-          el("div", { style: { flex: "1", minWidth: "0" } }, [
+        feats.map(([ic, tone, title, sub]) => el("div", { className: `auth-feat-row tone-${tone}` }, [
+          el("div", { className: `auth-feat-icon-box tone-${tone}` }, [svgIcon(ic, 21)]),
+          el("div", { className: "auth-feat-copy" }, [
             el("strong", { text: title }),
             el("span", { text: sub })
-          ])
+          ]),
+          el("span", { className: `auth-feat-accent tone-${tone}`, "aria-hidden": "true" })
         ]))
       ),
       el("div", { className: "auth-actions" }, [
         el("button", { type: "button", className: "auth-guest-btn", onClick: enterGuestMode }, [
-          svgIcon("profile", 20),
+          el("span", { className: "auth-btn-icon" }, [svgIcon("play", 16)]),
           el("span", { text: tr.continueGuest })
         ]),
         el("button", { type: "button", className: "auth-google-btn", onClick: handleGoogleSignIn }, [
+          googleIcon(18),
           el("span", { text: tr.signInGoogle })
         ]),
         el("p", { className: "auth-hint", text: tr.guestHint })
@@ -673,6 +717,7 @@ function renderMatchesTab() {
   // Search bar
   const searchInput = el("input", {
     type: "search",
+    "data-search-input": "1",
     value: state.searchQuery,
     placeholder: tr.searchPh,
     onInput: () => { state.searchQuery = searchInput.value; renderMatchesList(listWrap); }
@@ -813,7 +858,7 @@ function renderMatchesList(container) {
         ])
       ]),
       (m.status === "LIVE" && inn && (inn.lb || 0) > 0)
-        ? winProbabilityBar(inn.bc, inn.blc, winProbabilityBatting(m, inn), tr.winProb)
+        ? winProbabilityBar(inn.bc, inn.blc, winProbabilityBatting(m, inn, snap.superOver), tr.winProb)
         : null,
       el("div", { className: "row-between" }, [
         el("span", { className: "tiny accent-text", style: { fontWeight: 700, flex: "1" }, text: m.resultText || "" }),
@@ -895,7 +940,7 @@ function renderScoreTab() {
     ]),
     el("div", { className: "small accent-text", style: { fontWeight: 600 }, text: m.resultText || "" }),
     (inn.lb > 0 || m.target > 0)
-      ? winProbabilityBar(inn.bc, inn.blc, winProbabilityBatting(m, inn), tr.winProb)
+      ? winProbabilityBar(inn.bc, inn.blc, winProbabilityBatting(m, inn, snap.superOver), tr.winProb)
       : null,
     inn.fh ? el("div", { className: "alert-strip freehit" }, [svgIcon("bolt", 16), el("span", { text: tr.freeHitActive })]) : null,
     el("div", { className: "divider" }),
@@ -1145,6 +1190,18 @@ function renderFeedTab() {
 function renderCommentarySub(m, snap) {
   const tr = t();
   const wrap = el("div", { className: "stack-sm" });
+  if (snap.innings2) {
+    wrap.appendChild(el("div", { className: "chip-row" }, [
+      ["ALL", tr.all],
+      [1, `${snap.innings1.bc} Inn 1`],
+      [2, `${snap.innings2.bc} Inn 2`]
+    ].map(([k, lbl]) => el("button", {
+      type: "button",
+      className: state.commInnings === k ? "chip chip-active" : "chip",
+      text: lbl,
+      onClick: () => { state.commInnings = k; render(); }
+    }))));
+  }
   wrap.appendChild(el("div", { className: "chip-scroll" }, [
     ["ALL", tr.all], ["WICKETS", tr.fWickets], ["BOUNDARIES", tr.fBoundaries],
     ["MILESTONES", tr.fMilestones], ["EXTRAS", tr.fExtras]
@@ -1156,6 +1213,7 @@ function renderCommentarySub(m, snap) {
   }))));
 
   const filtered = state.balls.filter((b) => {
+    if (snap.innings2 && state.commInnings !== "ALL" && Number(b.innings || 1) !== Number(state.commInnings)) return false;
     if (state.commFilter === "WICKETS") return b.wicket;
     if (state.commFilter === "BOUNDARIES") return b.runsBat === 4 || b.runsBat === 6;
     if (state.commFilter === "MILESTONES") return Boolean(b.milestoneTag);
@@ -1176,7 +1234,10 @@ function renderCommentarySub(m, snap) {
       ]),
       el("div", { className: "comm-body" }, [
         el("div", { className: "row-between" }, [
-          el("span", { className: "tiny muted", text: `${b.bowlerName} → ${b.batterName}` }),
+          el("div", { className: "row-gap", style: { gap: "5px", minWidth: "0" } }, [
+            snap.innings2 ? el("span", { className: "tag", style: { fontSize: "9px", padding: "1px 5px" }, text: `INN ${b.innings || 1}` }) : null,
+            el("span", { className: "tiny muted", text: `${b.bowlerName} → ${b.batterName}` })
+          ]),
           el("strong", { className: "tiny accent-text", text: `${b.teamScoreAfter}/${b.teamWicketsAfter}` })
         ]),
         b.milestoneTag ? el("span", { className: "tag tag-gold", style: { alignSelf: "flex-start" }, text: b.milestoneTag }) : null,
@@ -1231,7 +1292,15 @@ function renderScorecardSub(m, snap) {
         ]);
       }))
     ]),
-    el("div", { className: "tiny muted", style: { marginTop: "8px" }, text: `${tr.extras}: ${extrasTotal(inn)} (WD ${inn.wd || 0}, NB ${inn.nb || 0}, B ${inn.by || 0}, LB ${inn.lby || 0}, Pen ${inn.pen || 0})` })
+    el("div", { className: "tiny muted", style: { marginTop: "8px" }, text: `${tr.extras}: ${extrasTotal(inn)} (WD ${inn.wd || 0}, NB ${inn.nb || 0}, B ${inn.by || 0}, LB ${inn.lby || 0}, Pen ${inn.pen || 0})` }),
+    (() => {
+      const { battingSquad } = getSquadsForInnings(m, snap, inn);
+      const batted = new Set(batRows.map((b) => b.nm.toLowerCase()));
+      const dnb = (battingSquad || []).filter((n) => !batted.has(n.toLowerCase()));
+      return dnb.length
+        ? el("div", { className: "tiny muted", style: { marginTop: "6px", paddingTop: "6px", borderTop: "1px solid var(--outline-soft)" }, text: `Did not bat: ${dnb.join(", ")}` })
+        : null;
+    })()
   ]));
 
   // Fall of Wickets
@@ -1279,7 +1348,7 @@ function renderAnalyticsSub(m, snap) {
   }
 
   wrap.appendChild(el("div", { className: "card" }, [
-    winProbabilityBar(inn.bc, inn.blc, winProbabilityBatting(m, inn), tr.winProb)
+    winProbabilityBar(inn.bc, inn.blc, winProbabilityBatting(m, inn, snap.superOver), tr.winProb)
   ]));
 
   if (inn.n === 1 && m.totalOvers > 0) {
@@ -1320,7 +1389,7 @@ function renderAnalyticsSub(m, snap) {
     el("strong", { text: tr.mvpLeaderboard }),
     mvp.length
       ? el("div", { className: "stack-xs" }, mvp.map((p, i) =>
-          el("div", { className: "row-between", style: { padding: "6px 0", borderBottom: "1px solid var(--border)" } }, [
+          el("div", { className: "row-between", style: { padding: "6px 0", borderBottom: "1px solid var(--outline-soft)" } }, [
             el("div", { className: "stack-xs" }, [
               el("strong", { text: `#${i + 1} ${p.name} (${p.teamCode})` }),
               el("span", { className: "tiny muted", text: p.summary })
@@ -1349,15 +1418,51 @@ function renderStreamTab() {
   // 16:9 Stream Stage with Stadium Photo Backdrop & Picture-in-Stream Bug
   const stage = el("div", { className: "stream-stage" });
   if (safeHttps) {
-    const vid = document.createElement("video");
-    vid.className = "stream-video";
-    vid.src = sUrl;
-    vid.controls = true;
-    vid.playsInline = true;
-    vid.autoplay = false;
-    vid.setAttribute("playsinline", "");
-    stage.appendChild(vid);
+    if (!persistentVideoEl || persistentVideoUrl !== sUrl) {
+      const vid = document.createElement("video");
+      vid.className = "stream-video";
+      vid.src = sUrl;
+      vid.controls = true;
+      vid.playsInline = true;
+      vid.autoplay = false;
+      vid.setAttribute("playsinline", "");
+      vid.setAttribute("webkit-playsinline", "");
+      vid.addEventListener("error", () => {
+        persistentVideoError = true;
+        render();
+      });
+      vid.addEventListener("loadeddata", () => {
+        if (persistentVideoError) {
+          persistentVideoError = false;
+          render();
+        }
+      });
+      persistentVideoEl = vid;
+      persistentVideoUrl = sUrl;
+      persistentVideoError = false;
+    }
+    stage.appendChild(persistentVideoEl);
+    if (persistentVideoError) {
+      stage.appendChild(el("div", { className: "stream-error-note" }, [
+        svgIcon("tv", 32),
+        el("strong", { text: "Stream could not load" }),
+        el("span", { className: "tiny muted", text: "Check that the URL is a direct HTTPS .mp4 or Safari-compatible .m3u8 stream with CORS enabled." }),
+        el("button", { type: "button", className: "btn btn-primary btn-sm", text: tr.changeStream, onClick: () => openStreamUrlModal({
+          currentUrl: sUrl, t: tr,
+          onSave: async (url) => {
+            persistentVideoEl = null; persistentVideoUrl = ""; persistentVideoError = false;
+            const uid = state.isGuest ? "guest" : state.user?.uid;
+            const res = await updateMatchFields(db, uid, state.isGuest, m.id, { streamUrl: url });
+            if (res) state.matches = res;
+            render();
+          }
+        }) })
+      ]));
+    }
   } else {
+    persistentVideoEl = null;
+    persistentVideoUrl = "";
+    persistentVideoError = false;
     stage.appendChild(el("img", { src: "./images/img_stadium_stream.jpg", alt: "Live cricket stadium broadcast view", className: "stream-bg-img" }));
     stage.appendChild(el("div", { className: "stream-bg-scrim" }));
     stage.appendChild(el("div", { className: "stream-empty" }, [
@@ -1389,6 +1494,7 @@ function renderStreamTab() {
       onClick: () => openStreamUrlModal({
         currentUrl: sUrl, t: tr,
         onSave: async (url) => {
+          persistentVideoEl = null; persistentVideoUrl = ""; persistentVideoError = false;
           const uid = state.isGuest ? "guest" : state.user?.uid;
           const res = await updateMatchFields(db, uid, state.isGuest, m.id, { streamUrl: url });
           if (res) state.matches = res;
@@ -1399,6 +1505,7 @@ function renderStreamTab() {
     safeHttps ? el("button", {
       type: "button", className: "btn btn-ghost btn-sm danger-text", text: tr.stop,
       onClick: async () => {
+        persistentVideoEl = null; persistentVideoUrl = ""; persistentVideoError = false;
         const uid = state.isGuest ? "guest" : state.user?.uid;
         const res = await updateMatchFields(db, uid, state.isGuest, m.id, { streamUrl: "" });
         if (res) state.matches = res;
@@ -1440,7 +1547,7 @@ function renderStreamTab() {
   const bowler = inn.bwl.find((bw) => bw.nm === inn.cbn) || { nm: inn.cbn, w: 0, r: 0, lb: 0 };
   root.appendChild(el("div", { className: "card stack-sm" }, [
     el("strong", { text: tr.broadcastRadar }),
-    winProbabilityBar(inn.bc, inn.blc, winProbabilityBatting(m, inn), tr.winProb),
+    winProbabilityBar(inn.bc, inn.blc, winProbabilityBatting(m, inn, snap.superOver), tr.winProb),
     el("div", { className: "grid-2" }, [
       el("div", { className: "kpi-tile" }, [el("strong", { text: `${striker.r}(${striker.b})` }), el("span", { text: `${tr.striker}: ${striker.nm}` })]),
       el("div", { className: "kpi-tile" }, [el("strong", { text: `${bowler.w}/${bowler.r}` }), el("span", { text: `${tr.bowler}: ${bowler.nm}` })])
@@ -1456,7 +1563,7 @@ function renderStreamTab() {
     el("strong", { text: tr.keyMoments }),
     highlights.length
       ? el("div", { className: "stack-xs" }, highlights.map((h) =>
-          el("div", { className: "row-gap", style: { padding: "6px 0", borderBottom: "1px solid var(--border)" } }, [
+          el("div", { className: "row-gap", style: { padding: "6px 0", borderBottom: "1px solid var(--outline-soft)" } }, [
             ballPill(h.displayLabel),
             el("div", { className: "stack-xs", style: { flex: "1" } }, [
               el("strong", { className: "tiny", text: `${h.overNumber}.${h.ballInOver} • ${h.teamScoreAfter}/${h.teamWicketsAfter}` }),
@@ -1645,6 +1752,11 @@ function render() {
   applyThemeAndDir();
   const root = document.getElementById("app");
   if (!root) return;
+  const activeEl = document.activeElement;
+  const restoreSearch = activeEl?.getAttribute?.("data-search-input") === "1";
+  const selStart = restoreSearch ? activeEl.selectionStart : null;
+  const selEnd = restoreSearch ? activeEl.selectionEnd : null;
+  const prevScrollY = window.scrollY;
   while (root.firstChild) root.removeChild(root.firstChild);
 
   if (!state.authReady) {
@@ -1697,7 +1809,7 @@ function render() {
       className: state.tab === key ? "nav-item active" : "nav-item",
       onClick: () => { state.tab = key; render(); window.scrollTo({ top: 0, behavior: "instant" }); }
     }, [
-      el("span", { className: "nav-pill" }, [svgIcon(icon, 21)]),
+      el("span", { className: "nav-pill" }, [svgIcon(icon, 21, { active: state.tab === key })]),
       el("span", { text: lbl })
     ]))
   );
@@ -1708,10 +1820,25 @@ function render() {
   ]);
 
   root.appendChild(el("div", { className: "app-main-layout" }, [mainCol, nav]));
+
+  if (restoreSearch) {
+    const nextSearch = root.querySelector('[data-search-input="1"]');
+    if (nextSearch) {
+      nextSearch.focus();
+      try { if (selStart !== null && selEnd !== null) nextSearch.setSelectionRange(selStart, selEnd); } catch (_) {}
+    }
+  }
+  if (prevScrollY > 0 && Math.abs(window.scrollY - prevScrollY) > 4) {
+    window.scrollTo({ top: prevScrollY, behavior: "instant" });
+  }
 }
 
 // ---------- Boot ----------
-getRedirectResult(auth).catch(() => {});
+getRedirectResult(auth).catch((err) => {
+  if (err && err.code && err.code !== "auth/null-user") {
+    showToast(friendlyAuthError(err));
+  }
+});
 onAuthStateChanged(auth, async (user) => {
   state.authReady = true;
   if (user) {

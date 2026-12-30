@@ -99,8 +99,29 @@ export const extrasTotal = (inn) => (inn.wd || 0) + (inn.nb || 0) + (inn.by || 0
 export const activeInnings = (snap) => (snap.activeInningsNumber === 2 && snap.innings2 ? snap.innings2 : snap.innings1);
 export const maxWicketsFor = (snap) => (snap?.superOver ? 2 : 10);
 
+const TEAM_CODE_ALIASES = {
+  "বাংলাদেশ": "BAN", "बांग्लादेश": "BAN", "بنگلہ دیش": "BAN", "bangladesh": "BAN",
+  "ভারত": "IND", "भारत": "IND", "بھارت": "IND", "india": "IND",
+  "পাকিস্তান": "PAK", "पाकिस्तान": "PAK", "پاکستان": "PAK", "pakistan": "PAK",
+  "অস্ট্রেলিয়া": "AUS", "ऑस्ट्रेलिया": "AUS", "آسٹریلیا": "AUS", "australia": "AUS",
+  "ইংল্যান্ড": "ENG", "इंग्लैंड": "ENG", "انگلینڈ": "ENG", "england": "ENG",
+  "শ্রীলঙ্কা": "SL", "श्रीलंका": "SL", "سری لنکا": "SL", "sri lanka": "SL",
+  "আফগানিস্তান": "AFG", "अफगानिस्तान": "AFG", "افغانستان": "AFG", "afghanistan": "AFG",
+  "নিউজিল্যান্ড": "NZ", "न्यूज़ीलैंड": "NZ", "نیوزی لینڈ": "NZ", "new zealand": "NZ",
+  "দক্ষিণ আফ্রিকা": "RSA", "दक्षिण अफ्रीका": "RSA", "جنوبی افریقہ": "RSA", "south africa": "RSA",
+  "ওয়েস্ট ইন্ডিজ": "WI", "वेस्ट इंडीज": "WI", "ویسٹ انڈیز": "WI", "west indies": "WI",
+  "নেপাল": "NEP", "नेपाल": "NEP", "نیپال": "NEP", "nepal": "NEP",
+  "জিম্বাবুয়ে": "ZIM", "ज़िम्बाब्वे": "ZIM", "زمبابوے": "ZIM", "zimbabwe": "ZIM",
+  "আয়ারল্যান্ড": "IRE", "आयरलैंड": "IRE", "آئرلینڈ": "IRE", "ireland": "IRE",
+  "নেদারল্যান্ডস": "NED", "नीदरलैंड्स": "NED", "نیدرلینڈز": "NED", "netherlands": "NED",
+  "স্কটল্যান্ড": "SCO", "स्कॉटलैंड": "SCO", "اسکاٹ لینڈ": "SCO", "scotland": "SCO"
+};
+
 export function makeCode(name, fallback) {
-  const clean = (name || "").trim().replace(/[^A-Za-z0-9\s]/g, "");
+  const trimmed = String(name || "").trim();
+  const alias = TEAM_CODE_ALIASES[trimmed.toLowerCase()];
+  if (alias) return alias;
+  const clean = trimmed.replace(/[^A-Za-z0-9\s]/g, "");
   const parts = clean.split(/\s+/).filter(Boolean);
   if (parts.length >= 2) return (parts[0][0] + parts[1][0] + (parts[2]?.[0] || "")).toUpperCase().slice(0, 4);
   if (parts.length === 1) return parts[0].toUpperCase().slice(0, 3);
@@ -200,13 +221,14 @@ export function projectedScoreMatrix(match, inn) {
   ];
 }
 
-export function winProbabilityBatting(match, inn) {
+export function winProbabilityBatting(match, inn, isSuperOver = false) {
   if (match.status === "COMPLETED" && Number(match.currentInnings) === 2) {
     if (match.target > 0 && inn.r >= match.target) return 1;
     if (match.target > 0 && inn.r === match.target - 1) return 0.5;
     return 0;
   }
-  const wktsInHand = Math.max(0, 10 - inn.w);
+  const maxW = isSuperOver ? 2 : 10;
+  const wktsInHand = Math.max(0, maxW - inn.w);
   const crr = runRateNum(inn.r, inn.lb);
   if (Number(match.currentInnings) === 2 && match.target > 0 && match.totalOvers > 0) {
     const need = Math.max(0, match.target - inn.r);
@@ -215,13 +237,28 @@ export function winProbabilityBatting(match, inn) {
     if (ballsLeft <= 0 || wktsInHand <= 0) return 0;
     const rrr = (need * 6) / ballsLeft;
     const rateMargin = Math.max(-12, Math.min(12, crr - rrr));
-    const wicketFactor = (wktsInHand - 5) * 0.28;
+    const wicketFactor = (wktsInHand - maxW / 2) * 0.28;
     const z = Math.max(-6, Math.min(6, rateMargin * 0.35 + wicketFactor));
     return Math.max(0.03, Math.min(0.97, 1 / (1 + Math.exp(-z))));
   }
   const parRate = match.format === "T20I" ? 8.2 : match.format === "ODI" ? 5.8 : match.format === "TEST" ? 3.4 : 7.5;
-  const z = Math.max(-5, Math.min(5, (crr - parRate) * 0.28 + (wktsInHand - 6) * 0.22));
+  const z = Math.max(-5, Math.min(5, (crr - parRate) * 0.28 + (wktsInHand - (maxW * 0.6)) * 0.22));
   return Math.max(0.08, Math.min(0.92, 1 / (1 + Math.exp(-z))));
+}
+
+export function formatLiveResultText(match, snap) {
+  const inn = activeInnings(snap);
+  const maxBalls = Number(match.totalOvers || 0) > 0 ? Number(match.totalOvers) * 6 : 0;
+  const target = snap.activeInningsNumber === 2 ? (snap.innings1?.r || 0) + 1 : 0;
+  if (snap.activeInningsNumber === 1) {
+    return `${snap.superOver ? "Super Over" : "1st Innings"} • ${inn.bt} ${inn.r}/${inn.w} (${oversText(inn.lb)})`;
+  }
+  const need = Math.max(0, target - inn.r);
+  if (maxBalls > 0) {
+    const ballsLeft = Math.max(0, maxBalls - inn.lb);
+    return `${inn.bc} need ${need} off ${ballsLeft} balls`;
+  }
+  return `${inn.bt} need ${need} runs`;
 }
 
 export function computeMvpLeaderboard(match) {
@@ -481,7 +518,9 @@ export function renamePlayerInSnapshot(snap, teamName, isTeamA, renamesMap) {
     if (!dt) return dt;
     let out = dt;
     for (const [oldN, newN] of entries) {
-      out = out.replace(new RegExp(`\\b${escapeRx(oldN)}\\b`, "gi"), newN);
+      // Unicode-safe token boundary so Bengali/Hindi/Urdu and dotted names (e.g. R. Sharma) rename accurately
+      const rx = new RegExp(`(^|[\\s(,])${escapeRx(oldN)}(?=$|[\\s),.!।۔])`, "gi");
+      out = out.replace(rx, (_, pre) => `${pre}${newN}`);
     }
     return out;
   };
@@ -529,7 +568,8 @@ export function createInitialSnapshot({
   const blc = teamABats ? teamBCode : teamACode;
 
   const p1 = (opener1 || "").trim() || `${bc} Opener 1`;
-  const p2 = (opener2 || "").trim() || `${bc} Opener 2`;
+  let p2 = (opener2 || "").trim() || `${bc} Opener 2`;
+  if (p1.toLowerCase() === p2.toLowerCase()) p2 = `${p2} 2`;
   const b1 = (openingBowler || "").trim() || `${blc} Bowler 1`;
 
   let sqA = normalizeSquad(teamASquad);
@@ -649,8 +689,8 @@ export function computeDelivery(match, snap, input, commentaryLang = "en") {
     ? (extraType === "WIDE" ? "WD+W" : extraType === "NO_BALL" ? "NB+W" : "W")
     : extraType === "WIDE" ? (extraRuns > 0 ? `${1 + extraRuns}WD` : "WD")
     : extraType === "NO_BALL" ? (runsBat + extraRuns > 0 ? `${1 + runsBat + extraRuns}NB` : "NB")
-    : extraType === "BYE" ? `${extraRuns}B`
-    : extraType === "LEG_BYE" ? `${extraRuns}LB`
+    : extraType === "BYE" ? (extraRuns > 0 ? `${extraRuns}B` : "0")
+    : extraType === "LEG_BYE" ? (extraRuns > 0 ? `${extraRuns}LB` : "0")
     : extraType === "PENALTY" ? "+5P"
     : String(runsBat);
 
@@ -698,13 +738,21 @@ export function computeDelivery(match, snap, input, commentaryLang = "en") {
 
     alerts.push({ title: `WICKET • ${inn.bt} ${inn.r}/${inn.w}`, body: `${dismissedName} (${victim.r} off ${victim.b}) — ${victim.dt}`, tag: "WICKET", isWicket: true });
 
+    // Include any runs/legal ball completed on the dismissal delivery (e.g. Run Out) in partnership
+    if (extraType !== "PENALTY") {
+      inn.pr += totalAdded;
+      if (isLegal) inn.pb += 1;
+    }
+
     inn.fow.push({ wn: inn.w, s: inn.r, ov: oversText(inn.lb), bn: dismissedName, dt: victim.dt });
     inn.phs.push({ wn: inn.w, b1: inn.sn, b2: inn.nsn, r: inn.pr, b: inn.pb });
     inn.pr = 0;
     inn.pb = 0;
 
     if (inn.w < maxWickets) {
-      const nextBatter = (input.newBatterName || "").trim() || `${inn.bc} #${inn.w + 2}`;
+      let nextBatter = (input.newBatterName || "").trim() || `${inn.bc} #${inn.w + 2}`;
+      const otherEnd = dismissedIsNonStriker ? inn.sn : inn.nsn;
+      if (nextBatter.toLowerCase() === otherEnd.toLowerCase()) nextBatter = `${inn.bc} #${inn.w + 2}`;
       if (inn.bt.toLowerCase() === match.teamA.toLowerCase()) snap.sqA = appendPlayerIfMissing(snap.sqA, nextBatter);
       else snap.sqB = appendPlayerIfMissing(snap.sqB, nextBatter);
       ensureBatter(inn, nextBatter);
@@ -860,9 +908,9 @@ export function computeDelivery(match, snap, input, commentaryLang = "en") {
   const ballObj = {
     sequence: seq,
     innings: snap.activeInningsNumber,
-    overNumber: overBefore,
+    overNumber: Math.min(500, overBefore),
     ballInOver: Math.min(6, isLegal ? ballInOverBefore + 1 : ballInOverBefore),
-    displayLabel: displayLabel.slice(0, 16),
+    displayLabel: displayLabel.slice(0, 16) || "0",
     batterName: striker.nm.slice(0, 80),
     bowlerName: bowler.nm.slice(0, 80),
     runsBat,

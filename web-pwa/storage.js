@@ -42,10 +42,23 @@ const safeReadJson = (key, fallback) => {
   }
 };
 
-export const isGuestSaved = () => localStorage.getItem(K_GUEST) === "1";
+function safeWrite(key, value) {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch (err) {
+    throw new Error("Device storage is full. Please free space or sign in with Google to sync.");
+  }
+}
+
+export const isGuestSaved = () => {
+  try { return localStorage.getItem(K_GUEST) === "1"; } catch (_) { return false; }
+};
 export const setGuestSaved = (flag) => {
-  if (flag) localStorage.setItem(K_GUEST, "1");
-  else localStorage.removeItem(K_GUEST);
+  try {
+    if (flag) localStorage.setItem(K_GUEST, "1");
+    else localStorage.removeItem(K_GUEST);
+  } catch (_) {}
 };
 
 export function loadGuestMatches() {
@@ -53,7 +66,7 @@ export function loadGuestMatches() {
   return Array.isArray(list) ? list : [];
 }
 export function saveGuestMatches(list) {
-  localStorage.setItem(K_MATCHES, JSON.stringify(list || []));
+  safeWrite(K_MATCHES, JSON.stringify(list || []));
 }
 
 export function loadGuestBalls(matchId) {
@@ -62,7 +75,7 @@ export function loadGuestBalls(matchId) {
   return Array.isArray(list) ? list : [];
 }
 export function saveGuestBallsMap(map) {
-  localStorage.setItem(K_BALLS, JSON.stringify(map || {}));
+  safeWrite(K_BALLS, JSON.stringify(map || {}));
 }
 export function loadAllGuestBallsMap() {
   const m = safeReadJson(K_BALLS, {});
@@ -74,7 +87,7 @@ export function loadGuestProfile() {
   return saved ? { ...defaultProfile("guest", saved.displayName || "Guest Scorer"), ...saved } : defaultProfile("guest", "Guest Scorer");
 }
 export function saveGuestProfile(profile) {
-  localStorage.setItem(K_PROFILE, JSON.stringify(profile));
+  safeWrite(K_PROFILE, JSON.stringify(profile));
 }
 
 export function hasGuestData() {
@@ -174,18 +187,20 @@ export function subscribeProfile(db, uid, isGuest, displayName, onData, onError)
 }
 
 export async function createMatch(db, uid, isGuest, matchId, matchObj) {
+  const teamA = String(matchObj.teamA || "Team A").trim().slice(0, 60) || "Team A";
+  const teamB = String(matchObj.teamB || "Team B").trim().slice(0, 60) || "Team B";
   const clean = {
     userId: uid,
-    title: String(matchObj.title).slice(0, 120),
-    format: matchObj.format,
-    venue: String(matchObj.venue).slice(0, 120),
-    teamA: String(matchObj.teamA).slice(0, 60),
-    teamACode: String(matchObj.teamACode).slice(0, 6),
-    teamB: String(matchObj.teamB).slice(0, 60),
-    teamBCode: String(matchObj.teamBCode).slice(0, 6),
+    title: String(matchObj.title || `${teamA} vs ${teamB}`).trim().slice(0, 120) || `${teamA} vs ${teamB}`,
+    format: ["T20I", "ODI", "TEST", "CUSTOM"].includes(matchObj.format) ? matchObj.format : "T20I",
+    venue: String(matchObj.venue || "Cricket Ground").trim().slice(0, 120) || "Cricket Ground",
+    teamA,
+    teamACode: String(matchObj.teamACode || "TMA").trim().slice(0, 6) || "TMA",
+    teamB,
+    teamBCode: String(matchObj.teamBCode || "TMB").trim().slice(0, 6) || "TMB",
     totalOvers: clampInt(matchObj.totalOvers, 200),
     maxOversPerBowler: clampInt(matchObj.maxOversPerBowler, 100),
-    tossWinner: String(matchObj.tossWinner).slice(0, 60),
+    tossWinner: String(matchObj.tossWinner || teamA).trim().slice(0, 60) || teamA,
     tossDecision: matchObj.tossDecision === "BOWL" ? "BOWL" : "BAT",
     status: "LIVE",
     currentInnings: 1,
@@ -352,10 +367,10 @@ export async function logPersonalStat(db, uid, isGuest, curProfile, entry) {
   const sixes = clampInt(entry.sixes, 200);
   const gotOut = Boolean(entry.gotOut);
   const wkts = clampInt(entry.wickets, 10);
-  const overs = Math.max(0, Number(entry.overs || 0));
-  const whole = Math.floor(overs);
-  const part = Math.min(5, Math.round((overs - whole) * 10));
-  const bowledBalls = whole * 6 + part;
+  const oversRaw = Math.max(0, Number(entry.overs || 0));
+  const whole = Math.floor(oversRaw);
+  const decBalls = Math.round((oversRaw - whole) * 10);
+  const bowledBalls = whole * 6 + Math.min(5, Math.max(0, decBalls));
   const conceded = clampInt(entry.runsConceded, 1000);
 
   const next = {
@@ -382,7 +397,90 @@ export async function importGuestDataToCloud(db, user) {
   const ballsMap = loadAllGuestBallsMap();
   const guestProf = loadGuestProfile();
 
-  // Merge guest profile stats into cloud profile if guest had stats
+  let imported = 0;
+  for (const gm of guestMatches) {
+    const matchId = String(gm.id || `m_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 100);
+    if (!matchId) continue;
+    const mRef = doc(db, "users", user.uid, "matches", matchId);
+    const existing = await getDoc(mRef);
+    if (existing.exists()) continue;
+
+    // Create as non-COMPLETED first so firestore.rules allows ball subcollection inserts
+    const wasCompleted = gm.status === "COMPLETED";
+    const decoded = decodeSnapshot(gm.snapshotJson);
+    const safeSnap = decoded ? encodeSnapshot(decoded) : String(gm.snapshotJson || "{}").slice(0, 349000);
+    const safeTeamA = String(gm.teamA || "Team A").trim().slice(0, 60) || "Team A";
+    const safeTeamB = String(gm.teamB || "Team B").trim().slice(0, 60) || "Team B";
+
+    await setDoc(mRef, {
+      userId: user.uid,
+      title: String(gm.title || `${safeTeamA} vs ${safeTeamB}`).trim().slice(0, 120) || "Match",
+      format: ["T20I", "ODI", "TEST", "CUSTOM"].includes(gm.format) ? gm.format : "T20I",
+      venue: String(gm.venue || "Cricket Ground").trim().slice(0, 120) || "Cricket Ground",
+      teamA: safeTeamA,
+      teamACode: String(gm.teamACode || "TMA").trim().slice(0, 6) || "TMA",
+      teamB: safeTeamB,
+      teamBCode: String(gm.teamBCode || "TMB").trim().slice(0, 6) || "TMB",
+      totalOvers: clampInt(gm.totalOvers, 200),
+      maxOversPerBowler: clampInt(gm.maxOversPerBowler, 100),
+      tossWinner: String(gm.tossWinner || safeTeamA).trim().slice(0, 60) || safeTeamA,
+      tossDecision: gm.tossDecision === "BOWL" ? "BOWL" : "BAT",
+      status: wasCompleted ? "INNINGS_BREAK" : (gm.status === "INNINGS_BREAK" ? "INNINGS_BREAK" : "LIVE"),
+      currentInnings: Math.max(1, Math.min(4, clampInt(gm.currentInnings || 1, 4))),
+      innings1Score: clampInt(gm.innings1Score, 5000),
+      innings1Wickets: clampInt(gm.innings1Wickets, 10),
+      innings1Balls: clampInt(gm.innings1Balls, 6000),
+      innings1Team: String(gm.innings1Team || "").slice(0, 60),
+      innings2Score: clampInt(gm.innings2Score, 5000),
+      innings2Wickets: clampInt(gm.innings2Wickets, 10),
+      innings2Balls: clampInt(gm.innings2Balls, 6000),
+      innings2Team: String(gm.innings2Team || "").slice(0, 60),
+      target: clampInt(gm.target, 5000),
+      resultText: String(gm.resultText || "").slice(0, 200),
+      streamUrl: String(gm.streamUrl || "").slice(0, 500),
+      snapshotJson: safeSnap,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+
+    const gBalls = Array.isArray(ballsMap[gm.id]) ? ballsMap[gm.id] : [];
+    for (let i = 0; i < gBalls.length; i += 400) {
+      const batch = writeBatch(db);
+      gBalls.slice(i, i + 400).forEach((b) => {
+        const bid = String(b.id || `b_${String(b.sequence || 1).padStart(6, "0")}`).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+        if (!bid) return;
+        batch.set(doc(db, "users", user.uid, "matches", matchId, "balls", bid), {
+          userId: user.uid,
+          sequence: clampInt(b.sequence, 50000),
+          innings: Math.max(1, Math.min(4, clampInt(b.innings || 1, 4))),
+          overNumber: clampInt(b.overNumber, 500),
+          ballInOver: clampInt(b.ballInOver, 6),
+          displayLabel: String(b.displayLabel || "0").slice(0, 16) || "0",
+          batterName: String(b.batterName || "").slice(0, 80),
+          bowlerName: String(b.bowlerName || "").slice(0, 80),
+          runsBat: clampInt(b.runsBat, 12),
+          extraRuns: clampInt(b.extraRuns, 12),
+          extraType: ["NONE", "WIDE", "NO_BALL", "BYE", "LEG_BYE", "PENALTY"].includes(b.extraType) ? b.extraType : "NONE",
+          wicket: Boolean(b.wicket),
+          wicketType: String(b.wicketType || "").slice(0, 40),
+          dismissedBatter: String(b.dismissedBatter || "").slice(0, 80),
+          milestoneTag: String(b.milestoneTag || "").slice(0, 60),
+          commentary: String(b.commentary || "").slice(0, 500),
+          teamScoreAfter: clampInt(b.teamScoreAfter, 5000),
+          teamWicketsAfter: clampInt(b.teamWicketsAfter, 10),
+          createdAt: serverTimestamp()
+        });
+      });
+      await batch.commit();
+    }
+
+    if (wasCompleted) {
+      await updateDoc(mRef, { status: "COMPLETED", updatedAt: serverTimestamp() });
+    }
+    imported++;
+  }
+
+  // Merge guest profile stats ONLY after all matches imported successfully to avoid double-counting on retry
   const hasStats = (guestProf.matchesPlayed || 0) > 0 || (guestProf.careerRuns || 0) > 0 || (guestProf.careerWickets || 0) > 0;
   if (hasStats) {
     const ref = doc(db, "users", user.uid);
@@ -408,84 +506,6 @@ export async function importGuestDataToCloud(db, user) {
     await updateProfileFields(db, user.uid, false, merged);
   }
 
-  let imported = 0;
-  for (const gm of guestMatches) {
-    const matchId = String(gm.id || `m_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 100);
-    const mRef = doc(db, "users", user.uid, "matches", matchId);
-    const existing = await getDoc(mRef);
-    if (existing.exists()) continue;
-
-    // Create as non-COMPLETED first so firestore.rules allows ball subcollection inserts
-    const wasCompleted = gm.status === "COMPLETED";
-    const decoded = decodeSnapshot(gm.snapshotJson);
-    const safeSnap = decoded ? encodeSnapshot(decoded) : String(gm.snapshotJson || "{}").slice(0, 349000);
-
-    await setDoc(mRef, {
-      userId: user.uid,
-      title: String(gm.title || "Match").slice(0, 120),
-      format: ["T20I", "ODI", "TEST", "CUSTOM"].includes(gm.format) ? gm.format : "T20I",
-      venue: String(gm.venue || "Cricket Ground").slice(0, 120),
-      teamA: String(gm.teamA || "Team A").slice(0, 60),
-      teamACode: String(gm.teamACode || "TMA").slice(0, 6),
-      teamB: String(gm.teamB || "Team B").slice(0, 60),
-      teamBCode: String(gm.teamBCode || "TMB").slice(0, 6),
-      totalOvers: clampInt(gm.totalOvers, 200),
-      maxOversPerBowler: clampInt(gm.maxOversPerBowler, 100),
-      tossWinner: String(gm.tossWinner || gm.teamA || "Team A").slice(0, 60),
-      tossDecision: gm.tossDecision === "BOWL" ? "BOWL" : "BAT",
-      status: wasCompleted ? "INNINGS_BREAK" : (gm.status === "INNINGS_BREAK" ? "INNINGS_BREAK" : "LIVE"),
-      currentInnings: Math.max(1, Math.min(4, clampInt(gm.currentInnings || 1, 4))),
-      innings1Score: clampInt(gm.innings1Score, 5000),
-      innings1Wickets: clampInt(gm.innings1Wickets, 10),
-      innings1Balls: clampInt(gm.innings1Balls, 6000),
-      innings1Team: String(gm.innings1Team || "").slice(0, 60),
-      innings2Score: clampInt(gm.innings2Score, 5000),
-      innings2Wickets: clampInt(gm.innings2Wickets, 10),
-      innings2Balls: clampInt(gm.innings2Balls, 6000),
-      innings2Team: String(gm.innings2Team || "").slice(0, 60),
-      target: clampInt(gm.target, 5000),
-      resultText: String(gm.resultText || "").slice(0, 200),
-      streamUrl: String(gm.streamUrl || "").slice(0, 500),
-      snapshotJson: safeSnap,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
-    });
-
-    const gBalls = Array.isArray(ballsMap[gm.id]) ? ballsMap[gm.id] : [];
-    for (let i = 0; i < gBalls.length; i += 400) {
-      const batch = writeBatch(db);
-      gBalls.slice(i, i + 400).forEach((b) => {
-        const bid = String(b.id || `b_${String(b.sequence || 1).padStart(6, "0")}`).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
-        batch.set(doc(db, "users", user.uid, "matches", matchId, "balls", bid), {
-          userId: user.uid,
-          sequence: clampInt(b.sequence, 50000),
-          innings: Math.max(1, Math.min(4, clampInt(b.innings || 1, 4))),
-          overNumber: clampInt(b.overNumber, 500),
-          ballInOver: clampInt(b.ballInOver, 6),
-          displayLabel: String(b.displayLabel || "0").slice(0, 16),
-          batterName: String(b.batterName || "").slice(0, 80),
-          bowlerName: String(b.bowlerName || "").slice(0, 80),
-          runsBat: clampInt(b.runsBat, 12),
-          extraRuns: clampInt(b.extraRuns, 12),
-          extraType: ["NONE", "WIDE", "NO_BALL", "BYE", "LEG_BYE", "PENALTY"].includes(b.extraType) ? b.extraType : "NONE",
-          wicket: Boolean(b.wicket),
-          wicketType: String(b.wicketType || "").slice(0, 40),
-          dismissedBatter: String(b.dismissedBatter || "").slice(0, 80),
-          milestoneTag: String(b.milestoneTag || "").slice(0, 60),
-          commentary: String(b.commentary || "").slice(0, 500),
-          teamScoreAfter: clampInt(b.teamScoreAfter, 5000),
-          teamWicketsAfter: clampInt(b.teamWicketsAfter, 10),
-          createdAt: serverTimestamp()
-        });
-      });
-      await batch.commit();
-    }
-
-    if (wasCompleted) {
-      await updateDoc(mRef, { status: "COMPLETED", updatedAt: serverTimestamp() });
-    }
-    imported++;
-  }
   clearGuestData();
   return imported;
 }

@@ -9,7 +9,10 @@ import { el, svgIcon, renderMatchSummaryPoster, shareTextOrCopy } from "./charts
 
 const modalRoot = () => document.getElementById("modal-root");
 
+const onModalEsc = (e) => { if (e.key === "Escape") closeModal(); };
+
 export function closeModal() {
+  document.removeEventListener("keydown", onModalEsc);
   const root = modalRoot();
   if (!root) return;
   root.classList.add("hidden");
@@ -35,6 +38,7 @@ export function openModal(title, bodyNode, footerNodes = [], wide = false) {
   backdrop.appendChild(sheet);
   root.appendChild(backdrop);
   root.classList.remove("hidden");
+  document.addEventListener("keydown", onModalEsc);
 }
 
 function field(labelText, inputNode) {
@@ -156,12 +160,11 @@ function buildSquadEditor(label, players, onChange) {
         type: "text",
         className: "input squad-name-input",
         value: p,
-        onChange: () => {
+        onInput: () => {
           const nv = nameInput.value.trim();
           if (nv) {
             list[idx] = nv;
-            list = normalizeSquad(list);
-            onChange([...list]);
+            onChange(normalizeSquad(list));
           }
         }
       });
@@ -171,7 +174,7 @@ function buildSquadEditor(label, players, onChange) {
         "aria-label": `Remove ${p}`,
         onClick: () => {
           list.splice(idx, 1);
-          onChange([...list]);
+          onChange(normalizeSquad(list));
           render();
         }
       }, [svgIcon("close", 16)]);
@@ -190,6 +193,9 @@ function buildSquadEditor(label, players, onChange) {
     onChange([...list]);
     render();
   };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); addFn(); }
+  });
 
   wrap.appendChild(el("div", { className: "row-between" }, [
     el("strong", { text: label }),
@@ -347,8 +353,20 @@ export function openNewMatchModal({ t, onCreate }) {
         const teamA = teamAIn.value.trim();
         const teamB = teamBIn.value.trim();
         if (!teamA || !teamB) { errEl.textContent = "Enter both team names."; return; }
+        if (teamA.toLowerCase() === teamB.toLowerCase()) { errEl.textContent = "Team names must be different."; return; }
+        const o1 = opener1In.value.trim();
+        const o2 = opener2In.value.trim();
+        if (o1 && o2 && o1.toLowerCase() === o2.toLowerCase()) { errEl.textContent = "Opener 1 and Opener 2 must be different players."; return; }
         const sUrl = streamIn.value.trim();
-        if (sUrl && !sUrl.startsWith("https://")) { errEl.textContent = "Stream URL must start with https://"; return; }
+        if (sUrl) {
+          try {
+            const parsed = new URL(sUrl);
+            if (parsed.protocol !== "https:" || !parsed.hostname) throw new Error();
+          } catch (_) {
+            errEl.textContent = "Enter a valid https:// stream URL.";
+            return;
+          }
+        }
         closeModal();
         onCreate?.({
           title: titleIn.value.trim() || `${teamA} vs ${teamB}`,
@@ -392,39 +410,46 @@ export function openManageSquadsModal({ match, snap, t, onSave }) {
     const draw = () => {
       while (listWrap.firstChild) listWrap.removeChild(listWrap.firstChild);
       items.forEach((p, idx) => {
-        const oldName = p;
+        const origName = p;
         const inp = el("input", {
           className: "input squad-name-input",
           value: p,
-          onChange: () => {
+          onInput: () => {
             const nv = inp.value.trim();
-            if (nv && nv !== oldName) {
-              renamesObj[oldName] = nv;
+            if (nv) {
+              if (nv !== origName) renamesObj[origName] = nv;
+              else delete renamesObj[origName];
               items[idx] = nv;
-              onList([...items]);
+              onList(normalizeSquad(items));
             }
           }
         });
         listWrap.appendChild(el("div", { className: "squad-item" }, [
           inp,
-          el("button", { type: "button", className: "icon-btn danger-text", onClick: () => {
+          el("button", { type: "button", className: "icon-btn danger-text", "aria-label": `Remove ${p}`, onClick: () => {
             items.splice(idx, 1);
-            onList([...items]);
+            delete renamesObj[origName];
+            onList(normalizeSquad(items));
             draw();
           }}, [svgIcon("close", 16)])
         ]));
       });
     };
+    const addPlayer = () => {
+      const parts = addIn.value.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
+      if (!parts.length) return;
+      items = normalizeSquad([...items, ...parts]);
+      addIn.value = "";
+      onList([...items]);
+      draw();
+    };
+    addIn.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); addPlayer(); }
+    });
     box.appendChild(el("strong", { text: `${title} (${items.length})` }));
     box.appendChild(el("div", { className: "row-gap" }, [
       addIn,
-      el("button", { type: "button", className: "btn btn-ghost btn-sm", text: "Add", onClick: () => {
-        const parts = addIn.value.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
-        items = normalizeSquad([...items, ...parts]);
-        addIn.value = "";
-        onList([...items]);
-        draw();
-      }})
+      el("button", { type: "button", className: "btn btn-ghost btn-sm", text: "Add", onClick: addPlayer })
     ]));
     box.appendChild(listWrap);
     draw();
@@ -681,18 +706,23 @@ export function openStart2ndInningsModal({ snap, batSquad, bowlSquad, onConfirm 
   const o1 = el("input", { className: "input", value: batSquad?.[0] || "", placeholder: "Opener 1" });
   const o2 = el("input", { className: "input", value: batSquad?.[1] || "", placeholder: "Opener 2" });
   const bw = el("input", { className: "input", value: bowlSquad?.[0] || "", placeholder: "Opening Bowler" });
+  const err = el("div", { className: "err-text small" });
   const target = (snap.innings1?.r || 0) + 1;
   const body = el("div", { className: "stack-sm" }, [
     el("div", { className: "alert-strip info", text: `${snap.innings1.blt} need ${target} runs to win.` }),
     field(`${snap.innings1.blt} Opener 1`, o1),
     field(`${snap.innings1.blt} Opener 2`, o2),
-    field(`${snap.innings1.bt} Opening Bowler`, bw)
+    field(`${snap.innings1.bt} Opening Bowler`, bw),
+    err
   ]);
   openModal("Start 2nd Innings", body, [
     el("button", { type: "button", className: "btn btn-ghost", text: "Cancel", onClick: closeModal }),
     el("button", { type: "button", className: "btn btn-primary", text: "Start Chase", onClick: () => {
+      const n1 = o1.value.trim() || `${snap.innings1.blc} Opener 1`;
+      const n2 = o2.value.trim() || `${snap.innings1.blc} Opener 2`;
+      if (n1.toLowerCase() === n2.toLowerCase()) { err.textContent = "Opener 1 and Opener 2 must be different."; return; }
       closeModal();
-      onConfirm?.(o1.value.trim() || `${snap.innings1.blc} Opener 1`, o2.value.trim() || `${snap.innings1.blc} Opener 2`, bw.value.trim() || `${snap.innings1.bc} Bowler 1`);
+      onConfirm?.(n1, n2, bw.value.trim() || `${snap.innings1.bc} Bowler 1`);
     }})
   ]);
 }
@@ -704,17 +734,22 @@ export function openSuperOverModal({ match, snap, onConfirm }) {
   const o1 = el("input", { className: "input", placeholder: `${firstBatTeam} Opener 1` });
   const o2 = el("input", { className: "input", placeholder: `${firstBatTeam} Opener 2` });
   const bw = el("input", { className: "input", placeholder: `${firstBowlTeam} Bowler` });
+  const err = el("div", { className: "err-text small" });
   const body = el("div", { className: "stack-sm" }, [
     el("p", { className: "muted small", text: `ICC Rule: ${firstBatTeam} bats first • 1 over • max 2 wickets • 1 DRS.` }),
     field("Opener 1", o1),
     field("Opener 2", o2),
-    field("Bowler", bw)
+    field("Bowler", bw),
+    err
   ]);
   openModal("Start Super Over", body, [
     el("button", { type: "button", className: "btn btn-ghost", text: "Cancel", onClick: closeModal }),
     el("button", { type: "button", className: "btn btn-primary", text: "Start Super Over", onClick: () => {
+      const n1 = o1.value.trim();
+      const n2 = o2.value.trim();
+      if (n1 && n2 && n1.toLowerCase() === n2.toLowerCase()) { err.textContent = "Opener 1 and Opener 2 must be different."; return; }
       closeModal();
-      onConfirm?.(firstBatTeam, firstBowlTeam, o1.value.trim(), o2.value.trim(), bw.value.trim());
+      onConfirm?.(firstBatTeam, firstBowlTeam, n1, n2, bw.value.trim());
     }})
   ]);
 }
@@ -763,19 +798,28 @@ export function openLogStatModal({ t, onSave }) {
   const overs = el("input", { className: "input", type: "number", value: "0", min: "0", step: "0.1" });
   const conc = el("input", { className: "input", type: "number", value: "0", min: "0" });
   const gotOut = el("input", { type: "checkbox" });
+  const err = el("div", { className: "err-text small" });
   const body = el("div", { className: "stack-sm" }, [
     el("div", { className: "grid-2" }, [field("Runs Scored", runs), field("Balls Faced", balls)]),
     el("div", { className: "grid-2" }, [field("4s", fours), field("6s", sixes)]),
     el("label", { className: "row-gap small" }, [gotOut, el("span", { text: "Dismissed (Got Out)" })]),
-    el("div", { className: "grid-3" }, [field("Wickets", wkts), field("Overs", overs), field("Runs Conc.", conc)])
+    el("div", { className: "grid-3" }, [field("Wickets", wkts), field("Overs (e.g. 3.4)", overs), field("Runs Conc.", conc)]),
+    err
   ]);
   openModal(t.logStats || "Log Match Performance", body, [
     el("button", { type: "button", className: "btn btn-ghost", text: t.cancel, onClick: closeModal }),
     el("button", { type: "button", className: "btn btn-primary", text: t.save, onClick: () => {
+      const ovVal = Math.max(0, Number(overs.value || 0));
+      const dec = Math.round((ovVal - Math.floor(ovVal)) * 10);
+      if (dec > 5) { err.textContent = "Overs decimal must be .0 to .5 (6 balls per over)."; return; }
+      if (Number(runs.value) < 0 || Number(balls.value) < 0 || Number(conc.value) < 0) {
+        err.textContent = "Stats cannot be negative.";
+        return;
+      }
       closeModal();
       onSave?.({
         runs: runs.value, balls: balls.value, fours: fours.value, sixes: sixes.value,
-        gotOut: gotOut.checked, wickets: wkts.value, overs: overs.value, runsConceded: conc.value
+        gotOut: gotOut.checked, wickets: wkts.value, overs: ovVal, runsConceded: conc.value
       });
     }})
   ]);
@@ -793,9 +837,14 @@ export function openStreamUrlModal({ currentUrl, t, onSave }) {
     el("button", { type: "button", className: "btn btn-ghost", text: "Clear", onClick: () => { closeModal(); onSave?.(""); } }),
     el("button", { type: "button", className: "btn btn-primary", text: t.save, onClick: () => {
       const val = input.value.trim();
-      if (val && !val.startsWith("https://")) {
-        err.textContent = "Only https:// stream URLs are allowed.";
-        return;
+      if (val) {
+        try {
+          const parsed = new URL(val);
+          if (parsed.protocol !== "https:" || !parsed.hostname) throw new Error();
+        } catch (_) {
+          err.textContent = "Enter a valid https:// stream URL.";
+          return;
+        }
       }
       closeModal();
       onSave?.(val);
