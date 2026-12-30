@@ -1,0 +1,110 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user's cricket profile, preferences, and career stats.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Player display name." },
+        "playerRole": { "type": "string", "enum": ["BATTER", "BOWLER", "ALL_ROUNDER", "WICKET_KEEPER"] },
+        "battingStyle": { "type": "string", "enum": ["RIGHT_HAND", "LEFT_HAND"] },
+        "bowlingStyle": { "type": "string", "enum": ["FAST", "MEDIUM", "SPIN_OFF", "SPIN_LEG", "NONE"] },
+        "favoriteTeam": { "type": "string", "description": "Optional favorite team code or name." },
+        "matchesPlayed": { "type": "integer", "description": "Personal matches played/logged." },
+        "careerRuns": { "type": "integer", "description": "Total personal runs scored." },
+        "careerBallsFaced": { "type": "integer", "description": "Total personal balls faced." },
+        "highestScore": { "type": "integer", "description": "Highest individual score." },
+        "careerOuts": { "type": "integer", "description": "Number of times dismissed." },
+        "careerFours": { "type": "integer", "description": "Total fours hit." },
+        "careerSixes": { "type": "integer", "description": "Total sixes hit." },
+        "fifties": { "type": "integer", "description": "Count of half-centuries." },
+        "hundreds": { "type": "integer", "description": "Count of centuries." },
+        "careerWickets": { "type": "integer", "description": "Total wickets taken." },
+        "careerBallsBowled": { "type": "integer", "description": "Total legal balls bowled." },
+        "careerRunsConceded": { "type": "integer", "description": "Total runs conceded." },
+        "fiveWicketHauls": { "type": "integer", "description": "Count of 5-wicket hauls." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "playerRole", "battingStyle", "bowlingStyle", "matchesPlayed", "careerRuns", "careerBallsFaced", "highestScore", "careerOuts", "careerFours", "careerSixes", "fifties", "hundreds", "careerWickets", "careerBallsBowled", "careerRunsConceded", "fiveWicketHauls", "createdAt", "updatedAt"]
+    },
+    "CricketMatch": {
+      "title": "CricketMatch",
+      "description": "A user-scored cricket match following international rules.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "title": { "type": "string", "description": "Match title, e.g. IND vs AUS 3rd T20I." },
+        "format": { "type": "string", "enum": ["T20I", "ODI", "TEST", "CUSTOM"] },
+        "venue": { "type": "string", "description": "Stadium name." },
+        "teamA": { "type": "string", "description": "Team A name." },
+        "teamACode": { "type": "string", "description": "Team A short code." },
+        "teamB": { "type": "string", "description": "Team B name." },
+        "teamBCode": { "type": "string", "description": "Team B short code." },
+        "totalOvers": { "type": "integer", "description": "Overs per innings (0 means unlimited Test)." },
+        "maxOversPerBowler": { "type": "integer", "description": "Bowler quota (0 means unlimited Test)." },
+        "tossWinner": { "type": "string", "description": "Winning team name." },
+        "tossDecision": { "type": "string", "enum": ["BAT", "BOWL"] },
+        "status": { "type": "string", "enum": ["LIVE", "INNINGS_BREAK", "COMPLETED"] },
+        "currentInnings": { "type": "integer", "description": "1 or 2 (or 3/4 in Test)." },
+        "innings1Score": { "type": "integer" },
+        "innings1Wickets": { "type": "integer" },
+        "innings1Balls": { "type": "integer" },
+        "innings1Team": { "type": "string" },
+        "innings2Score": { "type": "integer" },
+        "innings2Wickets": { "type": "integer" },
+        "innings2Balls": { "type": "integer" },
+        "innings2Team": { "type": "string" },
+        "target": { "type": "integer" },
+        "resultText": { "type": "string", "description": "Match status or final result summary." },
+        "streamUrl": { "type": "string", "description": "Optional live HTTPS MP4/HLS stream URL." },
+        "snapshotJson": { "type": "string", "description": "Serialized full innings/player/partnership state for instant resume." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "title", "format", "venue", "teamA", "teamACode", "teamB", "teamBCode", "totalOvers", "maxOversPerBowler", "tossWinner", "tossDecision", "status", "currentInnings", "innings1Score", "innings1Wickets", "innings1Balls", "innings1Team", "innings2Score", "innings2Wickets", "innings2Balls", "innings2Team", "target", "resultText", "snapshotJson", "createdAt", "updatedAt"]
+    },
+    "BallEvent": {
+      "title": "BallEvent",
+      "description": "Single ball-by-ball delivery event and commentary record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "sequence": { "type": "integer", "description": "Monotonic delivery order." },
+        "innings": { "type": "integer", "description": "Innings number." },
+        "overNumber": { "type": "integer", "description": "Completed overs count." },
+        "ballInOver": { "type": "integer", "description": "Legal ball number 1..6." },
+        "displayLabel": { "type": "string", "description": "Short pill label e.g. 4, 6, W, WD, NB." },
+        "batterName": { "type": "string" },
+        "bowlerName": { "type": "string" },
+        "runsBat": { "type": "integer" },
+        "extraRuns": { "type": "integer" },
+        "extraType": { "type": "string", "enum": ["NONE", "WIDE", "NO_BALL", "BYE", "LEG_BYE", "PENALTY"] },
+        "wicket": { "type": "boolean" },
+        "wicketType": { "type": "string" },
+        "dismissedBatter": { "type": "string" },
+        "milestoneTag": { "type": "string" },
+        "commentary": { "type": "string" },
+        "teamScoreAfter": { "type": "integer" },
+        "teamWicketsAfter": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "sequence", "innings", "overNumber", "ballInOver", "displayLabel", "batterName", "bowlerName", "runsBat", "extraRuns", "extraType", "wicket", "wicketType", "dismissedBatter", "milestoneTag", "commentary", "teamScoreAfter", "teamWicketsAfter", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user cricket profile and personal career statistics."
+    },
+    "/users/{userId}/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/CricketMatch" },
+      "description": "Matches owned and scored by the authenticated user."
+    },
+    "/users/{userId}/matches/{matchId}/balls/{ballId}": {
+      "schema": { "$ref": "#/entities/BallEvent" },
+      "description": "Ball-by-ball commentary events belonging to a user's match."
+    }
+  }
+}

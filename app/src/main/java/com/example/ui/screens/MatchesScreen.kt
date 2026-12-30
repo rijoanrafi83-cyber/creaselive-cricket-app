@@ -1,0 +1,663 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SportsCricket
+import androidx.compose.material.icons.rounded.Stadium
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.model.CricketMatch
+import com.example.data.model.MatchFormat
+import com.example.data.model.MatchStatus
+import com.example.domain.CricketEngine
+import com.example.ui.components.ConfirmDeleteMatchDialog
+import com.example.ui.components.LivePulseBadge
+import com.example.ui.components.MatchSummaryShareDialog
+import com.example.ui.components.WinProbabilityBar
+import com.example.ui.localization.LocalAppStrings
+import com.example.ui.viewmodel.UiState
+
+private enum class MatchFilterOption(val label: String) {
+    ALL("All"),
+    LIVE("Live"),
+    COMPLETED("Completed"),
+    T20I("T20I"),
+    ODI("ODI"),
+    TEST("Test")
+}
+
+@Composable
+fun MatchesScreen(
+    matchesState: UiState<List<CricketMatch>>,
+    selectedMatchId: String?,
+    isGuestMode: Boolean,
+    onSignInWithGoogle: () -> Unit,
+    onSelectMatch: (String) -> Unit,
+    onNewMatchClick: () -> Unit,
+    onDeleteMatch: (String) -> Unit,
+    onOpenRules: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val strings = LocalAppStrings.current
+    val context = LocalContext.current
+    val previewPainter = if (LocalInspectionMode.current) {
+        painterResource(R.drawable.img_stadium_stream)
+    } else null
+
+    var searchQuery by remember { mutableStateOf("") }
+    var activeFilter by remember { mutableStateOf(MatchFilterOption.ALL) }
+    var matchPendingDelete by remember { mutableStateOf<CricketMatch?>(null) }
+    var matchPendingShare by remember { mutableStateOf<CricketMatch?>(null) }
+
+    fun shareMatch(match: CricketMatch) {
+        matchPendingShare = match
+    }
+
+    val allSuccessMatches = (matchesState as? UiState.Success)?.data ?: emptyList()
+    val filteredMatches = remember(allSuccessMatches, searchQuery, activeFilter) {
+        val q = searchQuery.trim().lowercase()
+        allSuccessMatches.filter { m ->
+            val matchesQuery = q.isEmpty() ||
+                m.title.lowercase().contains(q) ||
+                m.teamA.lowercase().contains(q) ||
+                m.teamB.lowercase().contains(q) ||
+                m.venue.lowercase().contains(q)
+            val matchesFilter = when (activeFilter) {
+                MatchFilterOption.ALL -> true
+                MatchFilterOption.LIVE -> m.statusEnum == MatchStatus.LIVE || m.statusEnum == MatchStatus.INNINGS_BREAK
+                MatchFilterOption.COMPLETED -> m.statusEnum == MatchStatus.COMPLETED
+                MatchFilterOption.T20I -> m.formatEnum == MatchFormat.T20I
+                MatchFilterOption.ODI -> m.formatEnum == MatchFormat.ODI
+                MatchFilterOption.TEST -> m.formatEnum == MatchFormat.TEST
+            }
+            matchesQuery && matchesFilter
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Hero Broadcast Stadium Banner
+        item {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 216.dp)
+                ) {
+                    AsyncImage(
+                        model = R.drawable.img_stadium_stream,
+                        contentDescription = "Night cricket stadium floodlights",
+                        placeholder = previewPainter,
+                        error = previewPainter,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.0f to Color(0x400A1116),
+                                    0.5f to Color(0xAA0A1116),
+                                    1.0f to Color(0xEE0A1116)
+                                )
+                            )
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            LivePulseBadge(label = "CREASELIVE STUDIO", accentColor = MaterialTheme.colorScheme.primary)
+                            IconButton(
+                                onClick = onOpenRules,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0x880A1116))
+                                    .testTag("open_rules_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Gavel,
+                                    contentDescription = "International cricket rules",
+                                    tint = Color(0xFFECF3F8)
+                                )
+                            }
+                        }
+
+                        Column(modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)) {
+                            Text(
+                                text = strings.liveMatchCenter,
+                                style = MaterialTheme.typography.displaySmall,
+                                color = Color(0xFFECF3F8)
+                            )
+                            Text(
+                                text = strings.heroSubtitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFFC2D4E2),
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Button(
+                                onClick = onNewMatchClick,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                modifier = Modifier.testTag("hero_new_match_button")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.newMatch, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Optional Guest Mode banner with 1-tap Google Sign-In
+        if (isGuestMode) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.guestBannerTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = strings.guestBannerSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        FilledTonalButton(
+                            onClick = onSignInWithGoogle,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("matches_guest_sign_in_button")
+                        ) {
+                            Text(strings.signInWithGoogle, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Section header
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(strings.yourMatches, style = MaterialTheme.typography.headlineMedium)
+                FilledTonalButton(
+                    onClick = onOpenRules,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("matches_mcc_rules_button")
+                ) {
+                    Text(strings.mccRules, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+
+        // Search & filter bar (only shown when matches exist)
+        if (matchesState is UiState.Success && matchesState.data.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text(strings.searchPlaceholder) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("matches_search_input")
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MatchFilterOption.entries.forEach { option ->
+                            val chipLabel = when (option) {
+                                MatchFilterOption.ALL -> strings.filterAll
+                                MatchFilterOption.LIVE -> strings.filterLive
+                                MatchFilterOption.COMPLETED -> strings.filterCompleted
+                                else -> option.label
+                            }
+                            FilterChip(
+                                selected = activeFilter == option,
+                                onClick = { activeFilter = option },
+                                label = { Text(chipLabel, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("filter_${option.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        when (matchesState) {
+            is UiState.Loading -> {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+            }
+
+            is UiState.Error -> {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = matchesState.message,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
+            }
+
+            is UiState.Success -> {
+                val allMatches = matchesState.data
+
+                if (allMatches.isEmpty()) {
+                    item {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(28.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SportsCricket,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                                Text(
+                                    text = strings.emptyMatchesTitle,
+                                    style = MaterialTheme.typography.titleLarge
+                                )
+                                Text(
+                                    text = strings.emptyMatchesBody,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Button(
+                                    onClick = onNewMatchClick,
+                                    modifier = Modifier.testTag("empty_new_match_button")
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.createFirstMatch)
+                                }
+                            }
+                        }
+                    }
+                } else if (filteredMatches.isEmpty()) {
+                    item {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = strings.noMatchesFiltered,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(20.dp)
+                            )
+                        }
+                    }
+                } else {
+                    items(filteredMatches, key = { it.id }) { match ->
+                        MatchSummaryCard(
+                            match = match,
+                            isSelected = match.id == selectedMatchId,
+                            onClick = { onSelectMatch(match.id) },
+                            onShare = { shareMatch(match) },
+                            onDelete = { matchPendingDelete = match }
+                        )
+                    }
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(80.dp)) }
+    }
+
+    matchPendingDelete?.let { pending ->
+        ConfirmDeleteMatchDialog(
+            matchTitle = pending.title,
+            onDismiss = { matchPendingDelete = null },
+            onConfirm = {
+                val id = pending.id
+                matchPendingDelete = null
+                onDeleteMatch(id)
+            }
+        )
+    }
+
+    matchPendingShare?.let { toShare ->
+        MatchSummaryShareDialog(
+            match = toShare,
+            onDismiss = { matchPendingShare = null }
+        )
+    }
+}
+
+@Composable
+private fun MatchSummaryCard(
+    match: CricketMatch,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onShare: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val snap = match.snapshot
+    val inn1 = snap.innings1
+    val inn2 = snap.innings2
+    val activeInn = snap.activeInnings
+    ElevatedCard(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh
+            else MaterialTheme.colorScheme.surfaceContainer
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .testTag("match_card_${match.id}")
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (match.statusEnum == MatchStatus.LIVE) {
+                        LivePulseBadge("LIVE")
+                    } else {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            shape = RoundedCornerShape(99.dp)
+                        ) {
+                            Text(
+                                text = match.statusEnum.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = match.formatEnum.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    if (snap.isSuperOver) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = LocalAppStrings.current.dialogs.superOverBadgeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onShare, modifier = Modifier.testTag("share_match_${match.id}")) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Share match scorecard",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(onClick = onDelete, modifier = Modifier.testTag("delete_match_${match.id}")) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Delete match",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = match.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Stadium,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = buildString {
+                            append(match.venue)
+                            if (snap.pitchCondition.isNotBlank()) append(" • ${snap.pitchCondition}")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = inn1.battingTeam,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "${inn1.runs}/${inn1.wickets} (${inn1.oversText})",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Text(
+                    text = "VS",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = inn2?.battingTeam ?: inn1.bowlingTeam,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = if (inn2 != null) "${inn2.runs}/${inn2.wickets} (${inn2.oversText})" else "Yet to bat",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = if (inn2 != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (match.statusEnum == MatchStatus.LIVE && activeInn.legalBalls > 0) {
+                val prob = CricketEngine.winProbabilityBatting(match, activeInn)
+                WinProbabilityBar(
+                    battingCode = activeInn.battingCode,
+                    bowlingCode = activeInn.bowlingCode,
+                    battingProbability = prob
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = match.resultText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.width(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = if (match.statusEnum == MatchStatus.COMPLETED) "View" else "Score",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Icon(
+                        Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}

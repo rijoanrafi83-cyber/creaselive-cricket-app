@@ -1,0 +1,6 @@
+{
+  "name": "CreaseLive",
+  "description": "International cricket live score counter with ball-by-ball commentary, live match streaming, wicket and milestone notifications, personal stat profiles, and dark mode.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
