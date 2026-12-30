@@ -1,64 +1,29 @@
 <!doctype html>
-<html lang="bn">
+<html lang="bn" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1" />
-  <title>CreaseLive — Live Cricket Scorer</title>
-  <meta name="description" content="International live cricket scoring, scorecard, and natural commentary synced between Android and iPhone." />
-  <meta name="theme-color" content="#0A1118" />
-
-  <!-- iPhone Home Screen (Standalone App) -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#050B0A" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="CreaseLive" />
-  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
-
-  <!-- PWA Manifest & Favicons -->
+  <title>CreaseLive — Live Cricket Scorer</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" href="./icons/icon-192.png" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
-<body class="theme-dark">
+<body>
+  <div id="banner-alert" class="banner-alert hidden" role="status" aria-live="polite"></div>
   <div id="app" class="app-shell">
-    <header class="topbar">
-      <div class="brand">
-        <img src="./icons/icon-192.png" alt="CreaseLive" class="brand-icon" />
-        <div class="brand-copy">
-          <div class="brand-title">CreaseLive</div>
-          <div id="topbar-subtitle" class="brand-subtitle">iPhone & Android Synced</div>
-        </div>
-      </div>
-      <div class="topbar-actions">
-        <button id="btn-theme" class="icon-btn" type="button" aria-label="Toggle theme" title="Theme">◐</button>
-        <button id="btn-voice" class="icon-btn" type="button" aria-label="Toggle voice" title="Voice">🔊</button>
-      </div>
-    </header>
-
-    <main id="main-content" class="main-content" role="main"></main>
-
-    <nav id="bottom-nav" class="bottom-nav hidden" aria-label="Main navigation">
-      <button class="nav-item active" type="button" data-tab="matches">
-        <span class="nav-icon">🏏</span>
-        <span class="nav-label" data-i18n="tabMatches">ম্যাচ</span>
-      </button>
-      <button class="nav-item" type="button" data-tab="score">
-        <span class="nav-icon">⚡</span>
-        <span class="nav-label" data-i18n="tabScore">স্কোর</span>
-      </button>
-      <button class="nav-item" type="button" data-tab="commentary">
-        <span class="nav-icon">🎙️</span>
-        <span class="nav-label" data-i18n="tabFeed">কমেন্ট্রি</span>
-      </button>
-      <button class="nav-item" type="button" data-tab="profile">
-        <span class="nav-icon">⚙️</span>
-        <span class="nav-label" data-i18n="tabSettings">সেটিংস</span>
-      </button>
-    </nav>
+    <div id="loading-screen" class="loading-screen">
+      <img src="./icons/icon-192.png" alt="CreaseLive" class="loading-logo" />
+      <div class="loading-title">CreaseLive</div>
+      <div class="muted small">Loading live cricket engine…</div>
+    </div>
   </div>
-
-  <div id="modal-root" class="modal-root hidden" role="dialog" aria-modal="true"></div>
+  <div id="modal-root" class="hidden"></div>
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-
   <script type="module" src="./app.js"></script>
 </body>
 </html>

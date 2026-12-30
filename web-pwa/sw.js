@@ -1,9 +1,14 @@
-const CACHE_NAME = "creaslive-pwa-v1";
+const CACHE_NAME = "creaslive-pwa-v3";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
+  "./i18n.js",
+  "./engine.js",
+  "./charts.js",
+  "./storage.js",
+  "./modals.js",
   "./firebase-config.js",
   "./manifest.json",
   "./icons/apple-touch-icon.png",
@@ -33,7 +38,7 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  // Always let Firebase Auth/Firestore/CDN calls go straight to the network.
+  // Always let Firebase Auth/Firestore/CDN/streams go straight to the network.
   if (url.origin !== self.location.origin || event.request.method !== "GET") {
     return;
   }
