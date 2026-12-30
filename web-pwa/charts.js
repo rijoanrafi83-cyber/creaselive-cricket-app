@@ -67,7 +67,10 @@ export function svgIcon(name, size = 18) {
     tv: ["M2 7h20v12H2z", "M8 21h8", "M12 19v2"],
     cloud: ["M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"],
     radar: ["M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0", "M12 12m-5 0a5 5 0 1 0 10 0a5 5 0 1 0 -10 0", "M12 12l4-4"],
-    flag: ["M4 22V4h14l-2 5 2 5H4"]
+    flag: ["M4 22V4h14l-2 5 2 5H4"],
+    stadium: ["M3 10c0-2.5 4-4.5 9-4.5s9 2 9 4.5v6c0 2.5-4 4.5-9 4.5s-9-2-9-4.5v-6z", "M3 10c0 2.5 4 4.5 9 4.5s9-2 9-4.5"],
+    play: ["M6 4l14 8-14 8V4z"],
+    bolt: ["M13 2L3 14h9l-1 8 10-12h-9l1-8z"]
   };
   for (const d of paths[name] || paths.matches) {
     const p = document.createElementNS(ns, "path");
@@ -77,8 +80,8 @@ export function svgIcon(name, size = 18) {
   return svg;
 }
 
-export function livePulseBadge(label = "LIVE") {
-  return el("span", { className: "live-badge" }, [
+export function livePulseBadge(label = "LIVE", emerald = false) {
+  return el("span", { className: emerald ? "live-badge emerald" : "live-badge" }, [
     el("span", { className: "live-dot" }),
     el("span", { text: label })
   ]);
@@ -137,17 +140,17 @@ export function winProbabilityBar(batCode, bowlCode, batProb, label = "Win Proba
 function getThemeColors() {
   const cs = getComputedStyle(document.documentElement);
   return {
-    bg: cs.getPropertyValue("--bg").trim() || "#050B0A",
-    surface: cs.getPropertyValue("--surface").trim() || "#0D1A18",
-    surface2: cs.getPropertyValue("--surface-2").trim() || "#142623",
-    text: cs.getPropertyValue("--text").trim() || "#EDF6F3",
-    muted: cs.getPropertyValue("--muted").trim() || "#8FB2AA",
-    border: cs.getPropertyValue("--border").trim() || "rgba(255,255,255,0.12)",
-    primary: cs.getPropertyValue("--primary").trim() || "#18D09A",
-    blue: "#38BDF8",
-    gold: "#FBBF24",
-    red: "#FF5C6C",
-    purple: "#A855F7"
+    bg: cs.getPropertyValue("--bg").trim() || "#0A1116",
+    surface: cs.getPropertyValue("--surface").trim() || "#111B22",
+    surface2: cs.getPropertyValue("--surface-high").trim() || "#21313D",
+    text: cs.getPropertyValue("--text").trim() || "#ECF3F8",
+    muted: cs.getPropertyValue("--muted").trim() || "#94A9B9",
+    border: cs.getPropertyValue("--outline-soft").trim() || "#1F2F3B",
+    primary: cs.getPropertyValue("--primary").trim() || "#10B981",
+    blue: "#06B6D4",
+    gold: "#F59E0B",
+    red: "#EF4444",
+    purple: "#F59E0B"
   };
 }
 
@@ -169,9 +172,9 @@ export function wagonWheelChart(shots = []) {
   wrap.appendChild(canvas);
 
   const legend = el("div", { className: "chart-legend" }, [
-    el("span", { className: "legend-item" }, [el("i", { style: { background: "#A855F7" } }), el("span", { text: "6s" })]),
-    el("span", { className: "legend-item" }, [el("i", { style: { background: "#FBBF24" } }), el("span", { text: "4s" })]),
-    el("span", { className: "legend-item" }, [el("i", { style: { background: "#18D09A" } }), el("span", { text: "1–3s" })]),
+    el("span", { className: "legend-item" }, [el("i", { style: { background: "#F59E0B" } }), el("span", { text: "6s" })]),
+    el("span", { className: "legend-item" }, [el("i", { style: { background: "#06B6D4" } }), el("span", { text: "4s" })]),
+    el("span", { className: "legend-item" }, [el("i", { style: { background: "#10B981" } }), el("span", { text: "1–3s" })]),
     el("span", { className: "muted tiny", text: `${shots.length} tracked shots` })
   ]);
   wrap.appendChild(legend);
@@ -233,7 +236,7 @@ export function wagonWheelChart(shots = []) {
       const dist = runs >= 6 ? r * 0.99 : runs === 4 ? r * 0.94 : r * (0.35 + Math.min(3, runs) * 0.14);
       const ex = cx + Math.cos(rad) * dist;
       const ey = cy + Math.sin(rad) * dist;
-      const col = runs >= 6 ? colors.purple : runs === 4 ? colors.gold : colors.primary;
+      const col = runs >= 6 ? colors.gold : runs === 4 ? colors.blue : colors.primary;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
       ctx.lineTo(ex, ey);
@@ -293,9 +296,9 @@ export function manhattanBarChart(overs = [], teamCode = "BAT") {
   canvas.className = "chart-canvas";
   wrap.appendChild(canvas);
   wrap.appendChild(el("div", { className: "chart-legend" }, [
-    el("span", { className: "legend-item" }, [el("i", { style: { background: "#18D09A" } }), el("span", { text: `${teamCode} runs` })]),
-    el("span", { className: "legend-item" }, [el("i", { style: { background: "#FBBF24" } }), el("span", { text: "12+ over" })]),
-    el("span", { className: "legend-item" }, [el("i", { style: { background: "#FF5C6C" } }), el("span", { text: "Wicket" })])
+    el("span", { className: "legend-item" }, [el("i", { style: { background: "#10B981" } }), el("span", { text: `${teamCode} runs` })]),
+    el("span", { className: "legend-item" }, [el("i", { style: { background: "#F59E0B" } }), el("span", { text: "12+ over" })]),
+    el("span", { className: "legend-item" }, [el("i", { style: { background: "#EF4444" } }), el("span", { text: "Wicket" })])
   ]));
 
   requestAnimationFrame(() => {
@@ -370,12 +373,12 @@ export function wormLineChart(inn1, inn2) {
   wrap.appendChild(canvas);
 
   const legend = el("div", { className: "chart-legend" }, [
-    el("span", { className: "legend-item" }, [el("i", { style: { background: "#18D09A" } }), el("span", { text: `${inn1?.bc || "INN1"} (${inn1?.r || 0}/${inn1?.w || 0})` })])
+    el("span", { className: "legend-item" }, [el("i", { style: { background: "#10B981" } }), el("span", { text: `${inn1?.bc || "INN1"} (${inn1?.r || 0}/${inn1?.w || 0})` })])
   ]);
   if (inn2) {
-    legend.appendChild(el("span", { className: "legend-item" }, [el("i", { style: { background: "#38BDF8" } }), el("span", { text: `${inn2.bc} (${inn2.r}/${inn2.w})` })]));
+    legend.appendChild(el("span", { className: "legend-item" }, [el("i", { style: { background: "#06B6D4" } }), el("span", { text: `${inn2.bc} (${inn2.r}/${inn2.w})` })]));
   }
-  legend.appendChild(el("span", { className: "legend-item" }, [el("i", { style: { background: "#FF5C6C" } }), el("span", { text: "Wkt" })]));
+  legend.appendChild(el("span", { className: "legend-item" }, [el("i", { style: { background: "#EF4444" } }), el("span", { text: "Wkt" })]));
   wrap.appendChild(legend);
 
   requestAnimationFrame(() => {
@@ -456,29 +459,29 @@ export async function renderMatchSummaryPoster(match, snap) {
   canvas.height = H;
   const ctx = canvas.getContext("2d");
 
-  // Stadium broadcast emerald gradient background
+  // Floodlight Night midnight slate gradient matching Android MatchSummaryImageGenerator
   const bg = ctx.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, "#04251E");
-  bg.addColorStop(0.5, "#081C18");
-  bg.addColorStop(1, "#030A09");
+  bg.addColorStop(0, "#111B22");
+  bg.addColorStop(0.5, "#0A1116");
+  bg.addColorStop(1, "#060B0E");
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle floodlight arcs
-  const glow = ctx.createRadialGradient(W * 0.5, 160, 40, W * 0.5, 160, 560);
-  glow.addColorStop(0, "rgba(24,208,154,0.28)");
-  glow.addColorStop(1, "rgba(24,208,154,0)");
+  // Subtle emerald floodlight glow
+  const glow = ctx.createRadialGradient(W * 0.5, 160, 40, W * 0.5, 160, 580);
+  glow.addColorStop(0, "rgba(16,185,129,0.24)");
+  glow.addColorStop(1, "rgba(16,185,129,0)");
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, W, 720);
 
   // Outer frame
-  ctx.strokeStyle = "rgba(24,208,154,0.35)";
+  ctx.strokeStyle = "rgba(44,62,76,0.9)";
   ctx.lineWidth = 4;
   ctx.strokeRect(38, 38, W - 76, H - 76);
 
   // Brand header
-  ctx.fillStyle = "#18D09A";
-  ctx.font = "800 34px -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.fillStyle = "#10B981";
+  ctx.font = "800 34px 'Barlow Condensed', -apple-system, BlinkMacSystemFont, sans-serif";
   ctx.textAlign = "center";
   ctx.fillText("CREASELIVE • MATCH SUMMARY", W / 2, 118);
 
@@ -503,7 +506,7 @@ export async function renderMatchSummaryPoster(match, snap) {
 
   // Team score panels
   const drawScoreBox = (y, team, code, score, wkts, balls, accent) => {
-    ctx.fillStyle = "rgba(13, 30, 27, 0.92)";
+    ctx.fillStyle = "rgba(24, 37, 46, 0.94)";
     ctx.strokeStyle = accent;
     ctx.lineWidth = 3;
     ctx.beginPath();
@@ -514,47 +517,47 @@ export async function renderMatchSummaryPoster(match, snap) {
 
     ctx.textAlign = "left";
     ctx.fillStyle = accent;
-    ctx.font = "800 28px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.font = "800 28px 'JetBrains Mono', monospace";
     ctx.fillText(code, 140, y + 66);
-    ctx.fillStyle = "#EDF6F3";
-    ctx.font = "700 40px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillStyle = "#ECF3F8";
+    ctx.font = "700 40px 'Plus Jakarta Sans', -apple-system, sans-serif";
     ctx.fillText(String(team || "").slice(0, 18), 140, y + 124);
 
     ctx.textAlign = "right";
     ctx.fillStyle = "#FFFFFF";
-    ctx.font = "900 72px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.font = "900 76px 'Barlow Condensed', -apple-system, sans-serif";
     ctx.fillText(`${score}/${wkts}`, W - 140, y + 104);
-    ctx.fillStyle = "#9CC3BA";
-    ctx.font = "600 28px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillStyle = "#94A9B9";
+    ctx.font = "600 26px 'JetBrains Mono', monospace";
     ctx.fillText(`${oversText(balls)} ov • RR ${runRate(score, balls)}`, W - 140, y + 150);
   };
 
   const i1 = snap?.innings1;
   const i2 = snap?.innings2;
-  drawScoreBox(420, i1?.bt || match.teamA, i1?.bc || match.teamACode, match.innings1Score || 0, match.innings1Wickets || 0, match.innings1Balls || 0, "#18D09A");
+  drawScoreBox(420, i1?.bt || match.teamA, i1?.bc || match.teamACode, match.innings1Score || 0, match.innings1Wickets || 0, match.innings1Balls || 0, "#10B981");
   if (i2 || (match.innings2Balls || 0) > 0 || (match.innings2Score || 0) > 0) {
-    drawScoreBox(640, i2?.bt || match.teamB, i2?.bc || match.teamBCode, match.innings2Score || 0, match.innings2Wickets || 0, match.innings2Balls || 0, "#38BDF8");
+    drawScoreBox(640, i2?.bt || match.teamB, i2?.bc || match.teamBCode, match.innings2Score || 0, match.innings2Wickets || 0, match.innings2Balls || 0, "#06B6D4");
   }
 
   // Result banner
   const resY = 885;
-  ctx.fillStyle = "rgba(24,208,154,0.16)";
+  ctx.fillStyle = "rgba(16,185,129,0.16)";
   ctx.beginPath();
   if (ctx.roundRect) ctx.roundRect(96, resY, W - 192, 108, 22);
   else ctx.rect(96, resY, W - 192, 108);
   ctx.fill();
   ctx.textAlign = "center";
-  ctx.fillStyle = "#18D09A";
-  ctx.font = "800 34px -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.fillStyle = "#34D399";
+  ctx.font = "800 34px 'Plus Jakarta Sans', -apple-system, sans-serif";
   ctx.fillText(String(match.resultText || "").slice(0, 42), W / 2, resY + 65);
 
   // MVP leaderboard
   const mvps = computeMvpLeaderboard(match).slice(0, 3);
-  ctx.fillStyle = "#FBBF24";
-  ctx.font = "800 28px -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.fillStyle = "#F59E0B";
+  ctx.font = "800 28px 'Barlow Condensed', -apple-system, sans-serif";
   ctx.fillText("TOP IMPACT PERFORMERS", W / 2, 1072);
   mvps.forEach((m, idx) => {
-    ctx.fillStyle = idx === 0 ? "#FFFFFF" : "#CBE3DC";
+    ctx.fillStyle = idx === 0 ? "#ECF3F8" : "#94A9B9";
     ctx.font = `${idx === 0 ? "800" : "600"} 30px -apple-system, BlinkMacSystemFont, sans-serif`;
     ctx.fillText(`${idx + 1}. ${m.name} (${m.teamCode}) — ${m.summary} • ${m.points} pts`, W / 2, 1130 + idx * 48);
   });

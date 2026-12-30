@@ -91,7 +91,7 @@ function applyThemeAndDir() {
   const resolved = state.themeMode === "system" ? (prefersDark ? "dark" : "light") : state.themeMode;
   document.documentElement.setAttribute("data-theme", resolved);
   const metaTheme = document.querySelector('meta[name="theme-color"]');
-  if (metaTheme) metaTheme.setAttribute("content", resolved === "dark" ? "#050B0A" : "#F1F7F5");
+  if (metaTheme) metaTheme.setAttribute("content", resolved === "dark" ? "#0A1116" : "#F2F6F3");
   document.documentElement.setAttribute("lang", state.appLang);
   document.documentElement.setAttribute("dir", t().dir || "ltr");
 }
@@ -563,10 +563,10 @@ function promptSuperOver(m, snap) {
 // ---------- UI Views ----------
 function renderAuthScreen() {
   const tr = t();
-  const langRow = el("div", { className: "chip-row", style: { justifyContent: "center" } },
+  const langRow = el("div", { className: "auth-lang-row" },
     LANGUAGES.map((l) => el("button", {
       type: "button",
-      className: state.appLang === l.code ? "chip chip-active" : "chip",
+      className: state.appLang === l.code ? "auth-lang-chip active" : "auth-lang-chip",
       text: l.native,
       onClick: () => {
         state.appLang = l.code;
@@ -583,37 +583,40 @@ function renderAuthScreen() {
     ["trophy", tr.featRules, tr.featRulesSub],
     ["tv", tr.featStream, tr.featStreamSub],
     ["bell", tr.featAlerts, tr.featAlertsSub],
-    ["radar", tr.featStats, tr.featStatsSub]
+    ["profile", tr.featStats, tr.featStatsSub]
   ];
 
   return el("div", { className: "auth-screen" }, [
-    langRow,
-    el("div", { className: "auth-hero" }, [
-      el("img", { src: "./icons/icon-192.png", alt: "CreaseLive", className: "auth-logo" }),
-      el("h1", { className: "auth-title", text: "CreaseLive" }),
-      el("p", { className: "auth-sub", text: tr.tagline })
-    ]),
-    el("div", { className: "auth-features" },
-      feats.map(([ic, title, sub]) => el("div", { className: "feat-card" }, [
-        el("span", { className: "feat-icon" }, [svgIcon(ic, 20)]),
-        el("strong", { text: title }),
-        el("span", { text: sub })
-      ]))
-    ),
-    el("div", { className: "auth-actions" }, [
-      el("button", {
-        type: "button",
-        className: "btn btn-primary btn-full",
-        text: tr.continueGuest,
-        onClick: enterGuestMode
-      }),
-      el("button", {
-        type: "button",
-        className: "btn btn-google btn-full",
-        text: tr.signInGoogle,
-        onClick: handleGoogleSignIn
-      }),
-      el("p", { className: "tiny muted", style: { textAlign: "center", margin: "4px 0 0" }, text: tr.guestHint })
+    el("img", { src: "./images/img_match_pitch.jpg", alt: "International cricket pitch at dusk", className: "auth-bg-img" }),
+    el("div", { className: "auth-bg-scrim" }),
+    el("div", { className: "auth-inner" }, [
+      langRow,
+      el("div", { className: "auth-hero" }, [
+        el("div", { className: "auth-logo-tile" }, [
+          el("img", { src: "./icons/icon-192.png", alt: "CreaseLive logo" })
+        ]),
+        el("h1", { className: "auth-title", text: "CREASELIVE" }),
+        el("p", { className: "auth-sub", text: tr.tagline })
+      ]),
+      el("div", { className: "auth-features" },
+        feats.map(([ic, title, sub]) => el("div", { className: "auth-feat-row" }, [
+          el("span", { className: "auth-feat-icon-box" }, [svgIcon(ic, 19)]),
+          el("div", { style: { flex: "1", minWidth: "0" } }, [
+            el("strong", { text: title }),
+            el("span", { text: sub })
+          ])
+        ]))
+      ),
+      el("div", { className: "auth-actions" }, [
+        el("button", { type: "button", className: "auth-guest-btn", onClick: enterGuestMode }, [
+          svgIcon("profile", 20),
+          el("span", { text: tr.continueGuest })
+        ]),
+        el("button", { type: "button", className: "auth-google-btn", onClick: handleGoogleSignIn }, [
+          el("span", { text: tr.signInGoogle })
+        ]),
+        el("p", { className: "auth-hint", text: tr.guestHint })
+      ])
     ])
   ]);
 }
@@ -622,18 +625,31 @@ function renderMatchesTab() {
   const tr = t();
   const root = el("div", { className: "stack-sm" });
 
-  // Hero banner
-  root.appendChild(el("div", { className: "hero-banner" }, [
-    el("div", { className: "row-between" }, [
-      el("div", { className: "stack-xs" }, [
-        el("h2", { className: "hero-title", text: tr.liveMatchCenter }),
-        el("span", { className: "muted small", text: tr.heroSub })
+  // Hero Broadcast Stadium Banner — exact Android img_stadium_stream.jpg backdrop
+  root.appendChild(el("div", { className: "photo-hero" }, [
+    el("img", { src: "./images/img_stadium_stream.jpg", alt: "Night cricket stadium floodlights", className: "photo-hero-img" }),
+    el("div", { className: "photo-hero-scrim" }),
+    el("div", { className: "photo-hero-content" }, [
+      el("div", { className: "row-between" }, [
+        livePulseBadge("CREASELIVE STUDIO", true),
+        el("button", {
+          type: "button",
+          className: "icon-btn translucent",
+          "aria-label": tr.mccRules,
+          onClick: () => openRulesModal(tr)
+        }, [svgIcon("book", 18)])
       ]),
-      el("button", { type: "button", className: "icon-btn", "aria-label": tr.mccRules, onClick: () => openRulesModal(tr) }, [svgIcon("book", 18)])
-    ]),
-    el("div", { className: "row-gap wrap" }, [
-      el("button", { type: "button", className: "btn btn-primary btn-sm", text: tr.newMatch, onClick: () => openNewMatchModal({ t: tr, onCreate: performCreateMatch }) }),
-      el("button", { type: "button", className: "btn btn-ghost btn-sm", text: tr.mccRules, onClick: () => openRulesModal(tr) })
+      el("div", { className: "stack-xs" }, [
+        el("h2", { className: "photo-hero-title", text: tr.liveMatchCenter }),
+        el("span", { className: "photo-hero-sub", text: tr.heroSub }),
+        el("div", { style: { marginTop: "8px" } }, [
+          el("button", {
+            type: "button",
+            className: "btn btn-primary",
+            onClick: () => openNewMatchModal({ t: tr, onCreate: performCreateMatch })
+          }, [svgIcon("plus", 18), el("span", { text: tr.newMatch.replace(/^\+\s*/, "") })])
+        ])
+      ])
     ])
   ]));
 
@@ -647,6 +663,12 @@ function renderMatchesTab() {
       el("button", { type: "button", className: "btn btn-sm btn-google", text: "Google", onClick: handleGoogleSignIn })
     ]));
   }
+
+  // Section header matching Android MatchesScreen
+  root.appendChild(el("div", { className: "row-between", style: { paddingTop: "4px" } }, [
+    el("h3", { className: "section-heading", text: tr.yourMatches }),
+    el("button", { type: "button", className: "btn btn-tonal btn-sm", text: tr.mccRules, onClick: () => openRulesModal(tr) })
+  ]));
 
   // Search bar
   const searchInput = el("input", {
@@ -726,15 +748,17 @@ function renderMatchesList(container) {
     }, [
       el("div", { className: "row-between" }, [
         el("div", { className: "row-gap wrap" }, [
-          m.status === "LIVE" ? livePulseBadge(tr.live.toUpperCase()) : el("span", { className: m.status === "COMPLETED" ? "tag tag-primary" : "tag tag-gold", text: m.status }),
-          el("span", { className: "tag", text: m.format }),
-          snap?.superOver ? el("span", { className: "tag tag-gold", text: "SUPER OVER" }) : null
+          m.status === "LIVE"
+            ? livePulseBadge(tr.live.toUpperCase())
+            : el("span", { className: "tag tag-pill", text: m.status }),
+          el("span", { className: "tag tag-primary", text: m.format }),
+          snap?.superOver ? el("span", { className: "tag tag-tertiary", text: "SUPER OVER" }) : null
         ]),
-        el("div", { className: "row-gap" }, [
+        el("div", { className: "row-gap", style: { gap: "2px" } }, [
           el("button", {
             type: "button", className: "icon-btn", "aria-label": tr.sharePoster,
             onClick: (e) => { e.stopPropagation(); openMatchSummaryShareModal({ match: m, snap, t: tr, showToast }); }
-          }, [svgIcon("share", 16)]),
+          }, [svgIcon("share", 18)]),
           el("button", {
             type: "button", className: "icon-btn danger-text", "aria-label": tr.delete,
             onClick: (e) => {
@@ -761,25 +785,43 @@ function renderMatchesList(container) {
                 }
               });
             }
-          }, [svgIcon("trash", 16)])
+          }, [svgIcon("trash", 18)])
         ])
       ]),
-      el("div", { className: "stack-xs" }, [
-        el("strong", { text: m.title }),
-        el("span", { className: "tiny muted", text: `${m.venue}${snap?.pitch ? ` • ${snap.pitch}` : ""}` })
+      el("div", { className: "stack-xs", style: { gap: "3px" } }, [
+        el("strong", { style: { fontSize: "17px" }, text: m.title }),
+        el("div", { className: "row-gap tiny muted", style: { gap: "5px" } }, [
+          svgIcon("stadium", 13),
+          el("span", { text: `${m.venue}${snap?.pitch ? ` • ${snap.pitch}` : ""}` })
+        ])
       ]),
-      el("div", { className: "score-line" }, [
-        el("span", { text: snap?.innings1?.bt || m.innings1Team || m.teamA }),
-        el("strong", { text: `${m.innings1Score || 0}/${m.innings1Wickets || 0} (${oversText(m.innings1Balls || 0)})` })
+      el("div", { className: "vs-grid" }, [
+        el("div", { className: "stack-xs", style: { gap: "2px" } }, [
+          el("span", { className: "vs-team-label", text: snap?.innings1?.bt || m.innings1Team || m.teamA }),
+          el("span", { className: "vs-score-num", text: `${m.innings1Score || 0}/${m.innings1Wickets || 0} (${oversText(m.innings1Balls || 0)})` })
+        ]),
+        el("span", { className: "vs-divider", text: "VS" }),
+        el("div", { className: "stack-xs", style: { gap: "2px", textAlign: "end" } }, [
+          el("span", { className: "vs-team-label", text: snap?.innings2?.bt || m.innings2Team || m.teamB }),
+          el("span", {
+            className: "vs-score-num",
+            style: (snap?.innings2 || (m.innings2Balls || 0) > 0) ? {} : { color: "var(--muted)", fontSize: "19px" },
+            text: (snap?.innings2 || (m.innings2Balls || 0) > 0 || (m.innings2Score || 0) > 0)
+              ? `${m.innings2Score || 0}/${m.innings2Wickets || 0} (${oversText(m.innings2Balls || 0)})`
+              : "Yet to bat"
+          })
+        ])
       ]),
-      (m.currentInnings === 2 || (m.innings2Balls || 0) > 0 || (m.innings2Score || 0) > 0)
-        ? el("div", { className: "score-line" }, [
-            el("span", { text: snap?.innings2?.bt || m.innings2Team || m.teamB }),
-            el("strong", { text: `${m.innings2Score || 0}/${m.innings2Wickets || 0} (${oversText(m.innings2Balls || 0)})` })
-          ])
+      (m.status === "LIVE" && inn && (inn.lb || 0) > 0)
+        ? winProbabilityBar(inn.bc, inn.blc, winProbabilityBatting(m, inn), tr.winProb)
         : null,
-      inn ? winProbabilityBar(inn.bc, inn.blc, winProbabilityBatting(m, inn), tr.winProb) : null,
-      el("div", { className: "small accent-text", style: { fontWeight: 700 }, text: m.resultText || "" })
+      el("div", { className: "row-between" }, [
+        el("span", { className: "tiny accent-text", style: { fontWeight: 700, flex: "1" }, text: m.resultText || "" }),
+        el("span", { className: "row-gap tiny accent-text mono", style: { fontWeight: 700, gap: "3px" } }, [
+          el("span", { text: m.status === "COMPLETED" ? "View" : "Score" }),
+          svgIcon("play", 14)
+        ])
+      ])
     ]);
     container.appendChild(card);
   });
@@ -812,16 +854,19 @@ function renderScoreTab() {
 
   const root = el("div", { className: "stack-sm" });
 
-  // Hero Scoreboard
-  root.appendChild(el("div", { className: "hero-banner" }, [
+  // Broadcast Scoreboard Header Card — exact Android LiveScoreScreen layout
+  root.appendChild(el("div", { className: "scoreboard-card" }, [
     el("div", { className: "row-between" }, [
       el("div", { className: "row-gap wrap" }, [
-        m.status === "LIVE" ? livePulseBadge(tr.live.toUpperCase()) : el("span", { className: "tag tag-gold", text: m.status }),
-        el("span", { className: "tag", text: snap.superOver ? "SUPER OVER" : m.format }),
-        pp ? el("span", { className: "tag tag-gold", text: pp }) : null
+        m.status === "LIVE"
+          ? livePulseBadge(`LIVE • ${m.format}`)
+          : el("span", { className: "tag tag-gold tag-pill", text: m.status }),
+        snap.superOver
+          ? el("span", { className: "tag tag-gold", text: "SUPER OVER" })
+          : (pp && !locked ? el("span", { className: "tag tag-primary", text: pp }) : null)
       ]),
-      el("div", { className: "row-gap" }, [
-        el("button", { type: "button", className: "icon-btn", "aria-label": tr.sharePoster, onClick: () => openMatchSummaryShareModal({ match: m, snap, t: tr, showToast }) }, [svgIcon("share", 16)]),
+      el("div", { className: "row-gap", style: { gap: "2px" } }, [
+        el("button", { type: "button", className: "icon-btn", "aria-label": tr.sharePoster, onClick: () => openMatchSummaryShareModal({ match: m, snap, t: tr, showToast }) }, [svgIcon("share", 19)]),
         el("button", {
           type: "button",
           className: state.voiceEnabled ? "icon-btn on" : "icon-btn",
@@ -832,26 +877,36 @@ function renderScoreTab() {
             if (!state.voiceEnabled) window.speechSynthesis?.cancel?.();
             render();
           }
-        }, [svgIcon(state.voiceEnabled ? "speaker" : "muted", 16)])
+        }, [svgIcon(state.voiceEnabled ? "speaker" : "muted", 19)])
       ])
     ]),
-    el("div", { className: "tiny muted", text: `${inn.bt} • ${snap.activeInningsNumber === 2 ? tr.secondInn : tr.firstInn}${m.target ? ` • Target ${m.target}` : ""}` }),
-    el("div", { style: { display: "flex", alignItems: "baseline", flexWrap: "wrap" } }, [
-      el("span", { className: "hero-score", text: `${inn.r}/${inn.w}` }),
-      el("span", { className: "hero-score-overs", text: `${oversText(inn.lb)}${m.totalOvers ? ` / ${m.totalOvers}` : ""} ov` })
+    el("div", { className: "tiny mono muted", text: `${inn.bt.toUpperCase()} • ${(snap.activeInningsNumber === 2 ? tr.secondInn : tr.firstInn).toUpperCase()}${m.target ? ` • TARGET ${m.target}` : ""}` }),
+    el("div", { className: "row-between", style: { alignItems: "flex-end" } }, [
+      el("div", { style: { display: "flex", alignItems: "baseline", flexWrap: "wrap" } }, [
+        el("span", { className: "score-hero-num", text: `${inn.r}/${inn.w}` }),
+        el("span", { className: "score-hero-ov", text: `(${oversText(inn.lb)}${m.totalOvers ? `/${m.totalOvers}` : ""} ov)` })
+      ]),
+      el("div", { className: "rate-col" }, [
+        el("span", { className: "rate-crr", text: `CRR ${runRate(inn.r, inn.lb)}` }),
+        rrr !== null
+          ? el("span", { className: rrr > 12 ? "rate-rrr danger" : "rate-rrr", text: `RRR ${rrr.toFixed(2)}` })
+          : (proj !== null ? el("span", { className: "rate-rrr", text: `PROJ ${proj}` }) : null)
+      ])
     ]),
-    el("div", { className: "hero-metrics" }, [
-      el("span", { className: "metric-chip accent", text: `CRR ${runRate(inn.r, inn.lb)}` }),
-      rrr !== null ? el("span", { className: "metric-chip gold", text: `RRR ${rrr.toFixed(2)}` }) : null,
-      proj !== null && snap.activeInningsNumber === 1 ? el("span", { className: "metric-chip", text: `Proj ${proj}` }) : null,
-      el("span", { className: "metric-chip", text: `${tr.partnership}: ${inn.pr} (${inn.pb})` }),
-      el("span", { className: "metric-chip", text: `${tr.extras}: ${extrasTotal(inn)}` }),
-      el("span", { className: "metric-chip", text: `${tr.drsLeft}: ${inn.bc} ${inn.drsb} | ${inn.blc} ${inn.drsw}` })
+    el("div", { className: "small accent-text", style: { fontWeight: 600 }, text: m.resultText || "" }),
+    (inn.lb > 0 || m.target > 0)
+      ? winProbabilityBar(inn.bc, inn.blc, winProbabilityBatting(m, inn), tr.winProb)
+      : null,
+    inn.fh ? el("div", { className: "alert-strip freehit" }, [svgIcon("bolt", 16), el("span", { text: tr.freeHitActive })]) : null,
+    el("div", { className: "divider" }),
+    el("div", { className: "stat-mini-grid" }, [
+      el("div", { className: "stat-mini" }, [el("span", { text: tr.partnership }), el("strong", { text: `${inn.pr} (${inn.pb})` })]),
+      el("div", { className: "stat-mini" }, [el("span", { text: tr.extras }), el("strong", { text: `${extrasTotal(inn)} (w${inn.wd || 0} nb${inn.nb || 0} b${inn.by || 0} lb${inn.lby || 0})` })]),
+      el("div", { className: "stat-mini" }, [el("span", { text: tr.drsLeft }), el("strong", { text: `${inn.bc} ${inn.drsb} • ${inn.blc} ${inn.drsw}` })])
     ]),
-    inn.fh ? el("div", { className: "alert-strip warn", text: tr.freeHitActive }) : null,
-    winProbabilityBar(inn.bc, inn.blc, winProbabilityBatting(m, inn), tr.winProb),
-    el("div", { className: "tiny muted", text: `${m.venue}${snap.pitch ? ` • ${snap.pitch}` : ""}${snap.umpires ? ` • Ump: ${snap.umpires}` : ""}` }),
-    el("div", { className: "small", style: { color: "#5CF2C4", fontWeight: 700 }, text: m.resultText || "" })
+    (snap.pitch || snap.umpires)
+      ? el("div", { className: "tiny mono muted", text: `${snap.pitch ? `Pitch: ${snap.pitch}` : ""}${snap.pitch && snap.umpires ? "  •  " : ""}${snap.umpires ? `Umpires: ${snap.umpires}` : ""}` })
+      : null
   ]));
 
   // Status Banners
@@ -902,40 +957,35 @@ function renderScoreTab() {
         });
       }
     }, [
-      el("div", { className: "stack-xs" }, [
-        el("strong", { text: `${b.nm}${isStriker ? " *" : ""}` }),
-        el("span", { className: "tiny muted", text: `${b.f4 || 0}×4 • ${b.f6 || 0}×6 • SR ${sr}` })
-      ]),
-      el("div", { style: { textAlign: "end" } }, [
-        el("strong", { style: { fontSize: "19px" }, text: `${b.r || 0}` }),
-        el("div", { className: "tiny muted", text: `(${b.b || 0})` })
-      ])
+      el("strong", { style: { fontSize: "14px" }, text: `${b.nm}${isStriker ? " *" : ""}` }),
+      el("strong", { className: "mono", style: { fontSize: "13px" }, text: `${b.r || 0}(${b.b || 0})` }),
+      el("span", { className: "tiny mono muted", text: `${b.f4 || 0}/${b.f6 || 0}` }),
+      el("span", { className: "tiny mono muted", text: sr })
     ]);
   };
-  root.appendChild(el("div", { className: "card stack-xs" }, [
-    el("div", { className: "row-between tiny muted" }, [
+  const ec = bowler.lb > 0 ? (bowler.r / (bowler.lb / 6)).toFixed(1) : "0.0";
+  // Unified Batters + Bowler Card matching Android LiveScoreScreen
+  root.appendChild(el("div", { className: "card stack-xs", style: { padding: "14px" } }, [
+    el("div", { className: "crease-header" }, [
       el("span", { text: tr.batters.toUpperCase() }),
-      el("span", { text: "Tap to Retire / Replace" })
+      el("span", { text: "R(B)" }),
+      el("span", { text: "4s/6s" }),
+      el("span", { text: "SR" })
     ]),
     batterRow(striker, true),
-    batterRow(nonStriker, false)
-  ]));
-
-  // Bowler Card
-  const ec = bowler.lb > 0 ? (bowler.r / (bowler.lb / 6)).toFixed(2) : "0.00";
-  root.appendChild(el("div", { className: "card" }, [
+    batterRow(nonStriker, false),
+    el("div", { className: "divider" }),
     el("button", {
       type: "button", className: "crease-row",
       onClick: () => { if (!locked) promptNextBowler(m, snap); }
     }, [
-      el("div", { className: "stack-xs" }, [
-        el("span", { className: "tiny muted", text: tr.bowler.toUpperCase() }),
-        el("strong", { text: bowler.nm })
+      el("div", { className: "stack-xs", style: { gap: "1px" } }, [
+        el("span", { className: "tiny mono accent-text", style: { fontSize: "10px", fontWeight: 700 }, text: tr.bowler.toUpperCase() }),
+        el("strong", { style: { fontSize: "14.5px" }, text: bowler.nm })
       ]),
-      el("div", { style: { textAlign: "end" } }, [
-        el("strong", { text: `${bowler.w || 0}/${bowler.r || 0}` }),
-        el("div", { className: "tiny muted", text: `${oversText(bowler.lb || 0)} ov • ${bowler.m || 0}M • EC ${ec}` })
-      ])
+      el("strong", { className: "mono", style: { fontSize: "13px" }, text: `${bowler.w || 0}-${bowler.r || 0}` }),
+      el("span", { className: "tiny mono muted", text: `${oversText(bowler.lb || 0)} ov` }),
+      el("span", { className: "tiny mono gold-text", style: { fontWeight: 700 }, text: ec })
     ])
   ]));
 
@@ -1296,7 +1346,7 @@ function renderStreamTab() {
 
   const root = el("div", { className: "stack-sm" });
 
-  // 16:9 Stream Stage with Mini Scoreboard Bug Overlay
+  // 16:9 Stream Stage with Stadium Photo Backdrop & Picture-in-Stream Bug
   const stage = el("div", { className: "stream-stage" });
   if (safeHttps) {
     const vid = document.createElement("video");
@@ -1308,10 +1358,12 @@ function renderStreamTab() {
     vid.setAttribute("playsinline", "");
     stage.appendChild(vid);
   } else {
+    stage.appendChild(el("img", { src: "./images/img_stadium_stream.jpg", alt: "Live cricket stadium broadcast view", className: "stream-bg-img" }));
+    stage.appendChild(el("div", { className: "stream-bg-scrim" }));
     stage.appendChild(el("div", { className: "stream-empty" }, [
-      svgIcon("tv", 42),
-      el("strong", { text: tr.watchLive }),
-      el("span", { className: "tiny muted", text: "Add a direct HTTPS .m3u8 (HLS) or .mp4 stream URL." }),
+      svgIcon("tv", 40),
+      el("strong", { style: { fontSize: "16px" }, text: tr.watchLive }),
+      el("span", { className: "tiny", style: { color: "#C2D4E2" }, text: "Add a direct HTTPS .m3u8 (HLS) or .mp4 stream URL." }),
       el("button", { type: "button", className: "btn btn-primary btn-sm", text: tr.connectStream, onClick: () => openStreamUrlModal({
         currentUrl: sUrl, t: tr,
         onSave: async (url) => {
@@ -1324,8 +1376,8 @@ function renderStreamTab() {
     ]));
   }
   stage.appendChild(el("div", { className: "stream-overlay-top" }, [
-    m.status === "LIVE" ? livePulseBadge(tr.live.toUpperCase()) : el("span", { className: "tag", text: m.status }),
-    el("span", { className: "tag", text: m.format })
+    livePulseBadge(safeHttps ? "ON AIR • STREAM" : "LIVE • BROADCAST"),
+    el("span", { className: "tag", style: { background: "rgba(10,17,22,0.68)", color: "#ECF3F8" }, text: m.format })
   ]));
   stage.appendChild(el("div", { className: "stream-bug", text: `${inn.bc} ${inn.r}/${inn.w} (${oversText(inn.lb)}) • CRR ${runRate(inn.r, inn.lb)}` }));
   root.appendChild(stage);
@@ -1430,42 +1482,46 @@ function renderProfileTab() {
 
   const root = el("div", { className: "stack-sm" });
 
-  // Hero Profile Card
-  root.appendChild(el("div", { className: "hero-banner" }, [
-    el("div", { className: "row-gap" }, [
-      el("div", { className: "avatar-circle", text: initials }),
-      el("div", { className: "stack-xs", style: { flex: "1" } }, [
-        el("h2", { className: "hero-title", text: p.displayName || "Cricket Player" }),
-        el("span", { className: "tiny muted", text: `${p.playerRole} • ${p.battingStyle}${p.favoriteTeam ? ` • ${p.favoriteTeam}` : ""}` }),
-        el("span", { className: state.isGuest ? "tag tag-gold" : "tag tag-primary", style: { alignSelf: "flex-start" }, text: state.isGuest ? tr.localGuestLabel : tr.cloudSynced })
+  // Profile Hero Banner — exact Android img_profile_banner.jpg backdrop
+  root.appendChild(el("div", { className: "photo-hero", style: { minHeight: "178px" } }, [
+    el("img", { src: "./images/img_profile_banner.jpg", alt: "Cricket player analytics banner", className: "photo-hero-img" }),
+    el("div", { className: "photo-hero-scrim profile" }),
+    el("div", { className: "photo-hero-content", style: { gap: "12px" } }, [
+      el("div", { className: "row-gap" }, [
+        el("div", { className: "avatar-circle", text: initials }),
+        el("div", { className: "stack-xs", style: { flex: "1", gap: "3px" } }, [
+          el("h2", { className: "photo-hero-title", style: { fontSize: "27px" }, text: p.displayName || "Cricket Player" }),
+          el("span", { className: "tiny accent-text", style: { fontWeight: 700 }, text: `${p.playerRole} • ${p.battingStyle}${p.favoriteTeam ? ` • ${p.favoriteTeam}` : ""}` }),
+          el("span", { className: state.isGuest ? "tag tag-gold" : "tag tag-primary", style: { alignSelf: "flex-start" }, text: state.isGuest ? tr.localGuestLabel : tr.cloudSynced })
+        ])
+      ]),
+      el("div", { className: "row-gap wrap" }, [
+        el("button", { type: "button", className: "btn btn-primary btn-sm", text: tr.editProfile, onClick: () => openEditProfileModal({
+          profile: p, t: tr,
+          onSave: async (next) => {
+            const uid = state.isGuest ? "guest" : state.user?.uid;
+            const saved = await updateProfileFields(db, uid, state.isGuest, next);
+            state.profile = saved;
+            showToast("Profile updated");
+            render();
+          }
+        }) }),
+        el("button", { type: "button", className: "btn btn-ghost btn-sm", style: { background: "rgba(17,27,34,0.75)", color: "#ECF3F8" }, text: tr.logStats, onClick: () => openLogStatModal({
+          t: tr,
+          onSave: async (entry) => {
+            const uid = state.isGuest ? "guest" : state.user?.uid;
+            const saved = await logPersonalStat(db, uid, state.isGuest, p, entry);
+            state.profile = saved;
+            showToast("Stats logged!");
+            render();
+          }
+        }) }),
+        el("button", { type: "button", className: "btn btn-ghost btn-sm", style: { background: "rgba(17,27,34,0.75)", color: "#ECF3F8" }, text: tr.share, onClick: async () => {
+          const r = await shareCareerCard(p);
+          showToast(r === "copied" ? "Career card copied" : "Shared");
+        } }),
+        el("button", { type: "button", className: "btn btn-ghost btn-sm danger-text", style: { background: "rgba(69,10,10,0.65)", color: "#FECACA", borderColor: "rgba(239,68,68,0.45)" }, text: state.isGuest ? tr.exitGuest : tr.signOut, onClick: handleSignOutOrExitGuest })
       ])
-    ]),
-    el("div", { className: "row-gap wrap" }, [
-      el("button", { type: "button", className: "btn btn-primary btn-sm", text: tr.editProfile, onClick: () => openEditProfileModal({
-        profile: p, t: tr,
-        onSave: async (next) => {
-          const uid = state.isGuest ? "guest" : state.user?.uid;
-          const saved = await updateProfileFields(db, uid, state.isGuest, next);
-          state.profile = saved;
-          showToast("Profile updated");
-          render();
-        }
-      }) }),
-      el("button", { type: "button", className: "btn btn-ghost btn-sm", text: tr.logStats, onClick: () => openLogStatModal({
-        t: tr,
-        onSave: async (entry) => {
-          const uid = state.isGuest ? "guest" : state.user?.uid;
-          const saved = await logPersonalStat(db, uid, state.isGuest, p, entry);
-          state.profile = saved;
-          showToast("Stats logged!");
-          render();
-        }
-      }) }),
-      el("button", { type: "button", className: "btn btn-ghost btn-sm", text: tr.share, onClick: async () => {
-        const r = await shareCareerCard(p);
-        showToast(r === "copied" ? "Career card copied" : "Shared");
-      } }),
-      el("button", { type: "button", className: "btn btn-ghost btn-sm danger-text", text: state.isGuest ? tr.exitGuest : tr.signOut, onClick: handleSignOutOrExitGuest })
     ])
   ]));
 
@@ -1640,7 +1696,10 @@ function render() {
       type: "button",
       className: state.tab === key ? "nav-item active" : "nav-item",
       onClick: () => { state.tab = key; render(); window.scrollTo({ top: 0, behavior: "instant" }); }
-    }, [svgIcon(icon, 20), el("span", { text: lbl })]))
+    }, [
+      el("span", { className: "nav-pill" }, [svgIcon(icon, 21)]),
+      el("span", { text: lbl })
+    ]))
   );
 
   const mainCol = el("div", { style: { flex: "1", display: "flex", flexDirection: "column", minWidth: "0" } }, [

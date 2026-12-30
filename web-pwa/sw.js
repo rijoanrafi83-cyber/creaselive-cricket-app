@@ -1,4 +1,4 @@
-const CACHE_NAME = "creaslive-pwa-v3";
+const CACHE_NAME = "creaslive-pwa-v4";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -13,7 +13,13 @@ const SHELL_ASSETS = [
   "./manifest.json",
   "./icons/apple-touch-icon.png",
   "./icons/icon-192.png",
-  "./icons/icon-512.png"
+  "./icons/icon-512.png",
+  "./images/img_match_pitch.jpg",
+  "./images/img_stadium_stream.jpg",
+  "./images/img_profile_banner.jpg",
+  "./fonts/barlow_condensed.ttf",
+  "./fonts/plus_jakarta_sans.ttf",
+  "./fonts/jetbrains_mono.ttf"
 ];
 
 self.addEventListener("install", (event) => {
@@ -38,7 +44,6 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  // Always let Firebase Auth/Firestore/CDN/streams go straight to the network.
   if (url.origin !== self.location.origin || event.request.method !== "GET") {
     return;
   }
