@@ -308,11 +308,11 @@ async function performCreateMatch(form) {
     state.commInnings = "ALL";
     subscribeBallsForActive();
     showToast("Match created!");
-    render();
   } catch (err) {
     showToast(err.message || "Could not create match");
   } finally {
     state.busy = false;
+    render();
   }
 }
 
@@ -326,6 +326,8 @@ async function performDelivery(input) {
     return;
   }
   state.busy = true;
+  let updatedSnap = null;
+  let nextMatchObj = null;
   try {
     const merged = {
       ...input,
@@ -349,16 +351,20 @@ async function performDelivery(input) {
     else if (state.hapticsEnabled && navigator.vibrate) navigator.vibrate(15);
 
     speakText(commentary, state.commLang);
-    render();
 
-    const updatedSnap = decodeSnapshot(matchPatch.snapshotJson);
+    updatedSnap = decodeSnapshot(matchPatch.snapshotJson);
     if (updatedSnap?.needNewBowler && matchPatch.status === "LIVE") {
-      setTimeout(() => promptNextBowler({ ...m, ...matchPatch }, updatedSnap), 350);
+      nextMatchObj = { ...m, ...matchPatch };
     }
   } catch (err) {
     showToast(err.message || "Error saving ball");
   } finally {
     state.busy = false;
+    render();
+  }
+
+  if (nextMatchObj && updatedSnap) {
+    setTimeout(() => promptNextBowler(nextMatchObj, updatedSnap), 350);
   }
 }
 
@@ -391,11 +397,11 @@ async function performUndo() {
     const res = await undoDelivery(db, uid, state.isGuest, m.id, restored, delBallId);
     if (res) { state.matches = res.matches; state.balls = res.balls; }
     showToast("Last ball undone");
-    render();
   } catch (err) {
     showToast(err.message || "Undo failed");
   } finally {
     state.busy = false;
+    render();
   }
 }
 
@@ -1784,7 +1790,16 @@ function render() {
       ])
     ]),
     el("div", { className: "topbar-actions" }, [
-      state.isGuest ? el("span", { className: "tag tag-gold", text: "GUEST" }) : el("span", { className: "tag tag-primary", text: "SYNC" }),
+      state.isGuest
+        ? el("button", {
+            type: "button",
+            className: "tag tag-gold",
+            style: { border: "1px solid rgba(245, 158, 11, 0.35)", cursor: "pointer", minHeight: "30px", padding: "0 10px" },
+            "aria-label": "Back to sign in screen",
+            onClick: handleSignOutOrExitGuest,
+            text: "GUEST • LOGIN"
+          })
+        : el("span", { className: "tag tag-primary", text: "SYNC" }),
       el("button", { type: "button", className: "icon-btn", "aria-label": tr.newMatch, onClick: () => openNewMatchModal({ t: tr, onCreate: performCreateMatch }) }, [svgIcon("plus", 18)])
     ])
   ]);
