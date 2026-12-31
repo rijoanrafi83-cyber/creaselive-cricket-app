@@ -621,44 +621,36 @@ function renderAuthScreen() {
   );
 
   const feats = [
-    ["cricket", "emerald", tr.featRules, tr.featRulesSub],
-    ["tvLive", "cyan", tr.featStream, tr.featStreamSub],
-    ["bellActive", "amber", tr.featAlerts, tr.featAlertsSub],
-    ["stats", "teal", tr.featStats, tr.featStatsSub]
+    ["cricket", tr.featRules, tr.featRulesSub],
+    ["tv", tr.featStream, tr.featStreamSub],
+    ["bellActive", tr.featAlerts, tr.featAlertsSub],
+    ["profile", tr.featStats, tr.featStatsSub]
   ];
 
   return el("div", { className: "auth-screen" }, [
     el("img", { src: "./images/img_match_pitch.jpg", alt: "International cricket pitch at dusk", className: "auth-bg-img" }),
     el("div", { className: "auth-bg-scrim" }),
-    el("div", { className: "auth-ambient-glow", "aria-hidden": "true" }),
     el("div", { className: "auth-inner" }, [
       langRow,
       el("div", { className: "auth-hero" }, [
-        el("div", { className: "auth-logo-wrap" }, [
-          el("div", { className: "auth-logo-tile" }, [
-            el("img", { src: "./icons/icon-192.png", alt: "CreaseLive logo" })
-          ])
-        ]),
-        el("span", { className: "auth-eyebrow" }, [
-          el("span", { className: "auth-eyebrow-dot" }),
-          el("span", { text: "PRO • MCC INTERNATIONAL SCORER" })
+        el("div", { className: "auth-logo-tile" }, [
+          svgIcon("cricket", 40)
         ]),
         el("h1", { className: "auth-title", text: "CREASELIVE" }),
         el("p", { className: "auth-sub", text: tr.tagline })
       ]),
       el("div", { className: "auth-features" },
-        feats.map(([ic, tone, title, sub]) => el("div", { className: `auth-feat-row tone-${tone}` }, [
-          el("div", { className: `auth-feat-icon-box tone-${tone}` }, [svgIcon(ic, 21)]),
+        feats.map(([ic, title, sub]) => el("div", { className: "auth-feat-row" }, [
+          el("div", { className: "auth-feat-icon-box" }, [svgIcon(ic, 19)]),
           el("div", { className: "auth-feat-copy" }, [
             el("strong", { text: title }),
             el("span", { text: sub })
-          ]),
-          el("span", { className: `auth-feat-accent tone-${tone}`, "aria-hidden": "true" })
+          ])
         ]))
       ),
       el("div", { className: "auth-actions" }, [
         el("button", { type: "button", className: "auth-guest-btn", onClick: enterGuestMode }, [
-          el("span", { className: "auth-btn-icon" }, [svgIcon("play", 16)]),
+          svgIcon("profile", 20),
           el("span", { text: tr.continueGuest })
         ]),
         el("button", { type: "button", className: "auth-google-btn", onClick: handleGoogleSignIn }, [
@@ -1096,18 +1088,19 @@ function renderScoreTab() {
     ])
   ]));
 
-  // Scoring Pad
-  const runBtns = [
-    [0, tr.dot, ""], [1, tr.run, ""], [2, tr.runs, ""], [3, tr.runs, ""],
-    [4, tr.four, "pad-4"], [6, tr.six, "pad-6"]
+  // Scoring Pad — exact 1:1 Android LiveScoreScreen layout
+  const primaryRuns = [
+    [0, tr.dot, "pad-0"], [1, tr.run, "pad-123"], [2, tr.runs, "pad-123"], [3, tr.runs, "pad-123"]
   ];
   root.appendChild(el("div", { className: "card" }, [
-    el("div", { className: "row-between tiny muted", style: { marginBottom: "8px" } }, [
+    el("div", { className: "row-between tiny muted", style: { marginBottom: "10px" } }, [
       el("strong", { text: (locked ? tr.scoringLocked : tr.scoreDelivery).toUpperCase() }),
-      state.shortRunNext ? el("span", { className: "gold-text", text: "Short Run -1 armed" }) : null
+      state.shortRunNext
+        ? el("span", { className: "gold-text", text: "Short Run -1 armed" })
+        : (m.target > 0 && !locked ? el("span", { className: "gold-text mono", text: `TARGET ${m.target}` }) : null)
     ]),
-    el("div", { className: "pad-runs" }, [
-      ...runBtns.map(([num, lbl, cls]) => el("button", {
+    el("div", { className: "pad-runs" },
+      primaryRuns.map(([num, lbl, cls]) => el("button", {
         type: "button",
         className: `pad-btn ${cls}`,
         disabled: locked || state.busy,
@@ -1115,11 +1108,30 @@ function renderScoreTab() {
       }, [
         el("span", { className: "pad-num", text: String(num) }),
         el("span", { className: "pad-lbl", text: lbl })
-      ])),
+      ]))
+    ),
+    el("div", { className: "pad-boundaries" }, [
+      el("button", {
+        type: "button",
+        className: "pad-btn pad-4",
+        disabled: locked || state.busy,
+        onClick: () => performDelivery({ runsBat: 4, extraType: "NONE" })
+      }, [
+        el("span", { className: "pad-num", text: "4" }),
+        el("span", { className: "pad-lbl", text: tr.four })
+      ]),
+      el("button", {
+        type: "button",
+        className: "pad-btn pad-6",
+        disabled: locked || state.busy,
+        onClick: () => performDelivery({ runsBat: 6, extraType: "NONE" })
+      }, [
+        el("span", { className: "pad-num", text: "6" }),
+        el("span", { className: "pad-lbl", text: tr.six })
+      ]),
       el("button", {
         type: "button",
         className: "pad-btn pad-w",
-        style: { gridColumn: "span 2" },
         disabled: locked || state.busy,
         onClick: () => {
           const { battingSquad, bowlingSquad } = getSquadsForInnings(m, snap, inn);
@@ -1793,11 +1805,10 @@ function render() {
       state.isGuest
         ? el("button", {
             type: "button",
-            className: "tag tag-gold",
-            style: { border: "1px solid rgba(245, 158, 11, 0.35)", cursor: "pointer", minHeight: "30px", padding: "0 10px" },
-            "aria-label": "Back to sign in screen",
+            className: "tag tag-gold tag-btn",
+            "aria-label": "Account and sign in",
             onClick: handleSignOutOrExitGuest,
-            text: "GUEST • LOGIN"
+            text: "GUEST"
           })
         : el("span", { className: "tag tag-primary", text: "SYNC" }),
       el("button", { type: "button", className: "icon-btn", "aria-label": tr.newMatch, onClick: () => openNewMatchModal({ t: tr, onCreate: performCreateMatch }) }, [svgIcon("plus", 18)])

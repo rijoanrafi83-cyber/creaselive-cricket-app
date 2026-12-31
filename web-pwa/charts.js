@@ -59,8 +59,8 @@ export function svgIcon(name, size = 18, opts = {}) {
   svg.style.display = "block";
   svg.style.flexShrink = "0";
 
-  // Each icon returns an array of SVG shape descriptors: [tag, attrs]
-  const duotoneOpacity = active ? "0.26" : "0.16";
+  // Clean, uniform minimal vector style mirroring Android Material Icons.Rounded
+  const duotoneOpacity = active ? "0.14" : "0";
   const shapes = {
     // Cricket bat + stitched leather ball (for MCC Rules & cricket identity)
     cricket: [
