@@ -53,18 +53,16 @@ function safeWrite(key, value) {
 
 export const isGuestSaved = () => {
   try {
-    // Clear legacy permanent guest flag so reopening the app shows the Welcome/Login screen again
-    if (localStorage.getItem(K_GUEST) !== null) localStorage.removeItem(K_GUEST);
-    return sessionStorage.getItem(K_GUEST) === "1";
+    return localStorage.getItem(K_GUEST) === "1";
   } catch (_) {
     return false;
   }
 };
 export const setGuestSaved = (flag) => {
   try {
-    localStorage.removeItem(K_GUEST);
-    if (flag) sessionStorage.setItem(K_GUEST, "1");
-    else sessionStorage.removeItem(K_GUEST);
+    sessionStorage.removeItem(K_GUEST);
+    if (flag) localStorage.setItem(K_GUEST, "1");
+    else localStorage.removeItem(K_GUEST);
   } catch (_) {}
 };
 
