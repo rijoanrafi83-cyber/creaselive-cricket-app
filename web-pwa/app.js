@@ -697,19 +697,22 @@ function renderMatchesTab() {
 
   // Guest banner
   if (state.isGuest) {
-    root.appendChild(el("div", { className: "alert-strip warn wrap" }, [
-      el("div", { className: "stack-xs", style: { flex: "1", minWidth: "180px" } }, [
+    root.appendChild(el("div", { className: "alert-strip warn guest-strip" }, [
+      el("div", { className: "stack-0", style: { flex: "1" } }, [
         el("strong", { text: tr.guestBannerTitle }),
         el("span", { className: "tiny", text: tr.guestBannerSub })
       ]),
-      el("button", { type: "button", className: "btn btn-sm btn-google", text: "Google", onClick: handleGoogleSignIn })
+      el("button", { type: "button", className: "btn btn-sm btn-google", style: { flexShrink: 0 }, onClick: handleGoogleSignIn }, [
+        googleIcon(15),
+        el("span", { text: "Google" })
+      ])
     ]));
   }
 
-  // Section header matching Android MatchesScreen
-  root.appendChild(el("div", { className: "row-between", style: { paddingTop: "4px" } }, [
+  // Section header matching Android MatchesScreen (single MCC Rules button lives in hero)
+  root.appendChild(el("div", { className: "row-between section-bar" }, [
     el("h3", { className: "section-heading", text: tr.yourMatches }),
-    el("button", { type: "button", className: "btn btn-tonal btn-sm", text: tr.mccRules, onClick: () => openRulesModal(tr) })
+    el("span", { className: "tag tag-pill", text: `${state.matches.length} ${state.matches.length === 1 ? "match" : "matches"}` })
   ]));
 
   // Search bar
@@ -790,14 +793,14 @@ function renderMatchesList(container) {
       }
     }, [
       el("div", { className: "row-between" }, [
-        el("div", { className: "row-gap wrap" }, [
+        el("div", { className: "row-gap wrap min-w-0" }, [
           m.status === "LIVE"
             ? livePulseBadge(tr.live.toUpperCase())
-            : el("span", { className: "tag tag-pill", text: m.status }),
+            : el("span", { className: "tag tag-pill", text: String(m.status || "").replace(/_/g, " ") }),
           el("span", { className: "tag tag-primary", text: m.format }),
           snap?.superOver ? el("span", { className: "tag tag-tertiary", text: "SUPER OVER" }) : null
         ]),
-        el("div", { className: "row-gap", style: { gap: "2px" } }, [
+        el("div", { className: "row-gap", style: { gap: "2px", flexShrink: 0 } }, [
           el("button", {
             type: "button", className: "icon-btn", "aria-label": tr.sharePoster,
             onClick: (e) => { e.stopPropagation(); openMatchSummaryShareModal({ match: m, snap, t: tr, showToast }); }
@@ -831,24 +834,23 @@ function renderMatchesList(container) {
           }, [svgIcon("trash", 18)])
         ])
       ]),
-      el("div", { className: "stack-xs", style: { gap: "3px" } }, [
-        el("strong", { style: { fontSize: "17px" }, text: m.title }),
-        el("div", { className: "row-gap tiny muted", style: { gap: "5px" } }, [
+      el("div", { className: "stack-0" }, [
+        el("strong", { className: "match-card-title", text: m.title }),
+        el("div", { className: "row-gap tiny muted min-w-0", style: { gap: "5px" } }, [
           svgIcon("stadium", 13),
-          el("span", { text: `${m.venue}${snap?.pitch ? ` • ${snap.pitch}` : ""}` })
+          el("span", { className: "text-ellipsis", text: `${m.venue}${snap?.pitch ? ` • ${snap.pitch}` : ""}` })
         ])
       ]),
       el("div", { className: "vs-grid" }, [
-        el("div", { className: "stack-xs", style: { gap: "2px" } }, [
-          el("span", { className: "vs-team-label", text: snap?.innings1?.bt || m.innings1Team || m.teamA }),
+        el("div", { className: "stack-0 min-w-0" }, [
+          el("span", { className: "vs-team-label text-ellipsis", text: snap?.innings1?.bt || m.innings1Team || m.teamA }),
           el("span", { className: "vs-score-num", text: `${m.innings1Score || 0}/${m.innings1Wickets || 0} (${oversText(m.innings1Balls || 0)})` })
         ]),
         el("span", { className: "vs-divider", text: "VS" }),
-        el("div", { className: "stack-xs", style: { gap: "2px", textAlign: "end" } }, [
-          el("span", { className: "vs-team-label", text: snap?.innings2?.bt || m.innings2Team || m.teamB }),
+        el("div", { className: "stack-0 min-w-0", style: { textAlign: "end" } }, [
+          el("span", { className: "vs-team-label text-ellipsis", text: snap?.innings2?.bt || m.innings2Team || m.teamB }),
           el("span", {
-            className: "vs-score-num",
-            style: (snap?.innings2 || (m.innings2Balls || 0) > 0) ? {} : { color: "var(--muted)", fontSize: "19px" },
+            className: (snap?.innings2 || (m.innings2Balls || 0) > 0 || (m.innings2Score || 0) > 0) ? "vs-score-num" : "vs-score-num vs-yet",
             text: (snap?.innings2 || (m.innings2Balls || 0) > 0 || (m.innings2Score || 0) > 0)
               ? `${m.innings2Score || 0}/${m.innings2Wickets || 0} (${oversText(m.innings2Balls || 0)})`
               : "Yet to bat"
@@ -858,9 +860,9 @@ function renderMatchesList(container) {
       (m.status === "LIVE" && inn && (inn.lb || 0) > 0)
         ? winProbabilityBar(inn.bc, inn.blc, winProbabilityBatting(m, inn, snap.superOver), tr.winProb)
         : null,
-      el("div", { className: "row-between" }, [
-        el("span", { className: "tiny accent-text", style: { fontWeight: 700, flex: "1" }, text: m.resultText || "" }),
-        el("span", { className: "row-gap tiny accent-text mono", style: { fontWeight: 700, gap: "3px" } }, [
+      el("div", { className: "match-card-footer" }, [
+        el("span", { className: "tiny accent-text text-ellipsis", style: { fontWeight: 700, flex: "1" }, text: m.resultText || "" }),
+        el("span", { className: "row-gap tiny accent-text mono", style: { fontWeight: 700, gap: "3px", flexShrink: 0 } }, [
           el("span", { text: m.status === "COMPLETED" ? "View" : "Score" }),
           svgIcon("play", 14)
         ])
@@ -1000,7 +1002,7 @@ function renderScoreTab() {
         });
       }
     }, [
-      el("strong", { style: { fontSize: "14px" }, text: `${b.nm}${isStriker ? " *" : ""}` }),
+      el("strong", { className: "text-ellipsis", style: { fontSize: "14px" }, text: `${b.nm}${isStriker ? " *" : ""}` }),
       el("strong", { className: "mono", style: { fontSize: "13px" }, text: `${b.r || 0}(${b.b || 0})` }),
       el("span", { className: "tiny mono muted", text: `${b.f4 || 0}/${b.f6 || 0}` }),
       el("span", { className: "tiny mono muted", text: sr })
@@ -1022,9 +1024,9 @@ function renderScoreTab() {
       type: "button", className: "crease-row",
       onClick: () => { if (!locked) promptNextBowler(m, snap); }
     }, [
-      el("div", { className: "stack-xs", style: { gap: "1px" } }, [
+      el("div", { className: "stack-0 min-w-0" }, [
         el("span", { className: "tiny mono accent-text", style: { fontSize: "10px", fontWeight: 700 }, text: tr.bowler.toUpperCase() }),
-        el("strong", { style: { fontSize: "14.5px" }, text: bowler.nm })
+        el("strong", { className: "text-ellipsis", style: { fontSize: "14.5px" }, text: bowler.nm })
       ]),
       el("strong", { className: "mono", style: { fontSize: "13px" }, text: `${bowler.w || 0}-${bowler.r || 0}` }),
       el("span", { className: "tiny mono muted", text: `${oversText(bowler.lb || 0)} ov` }),
@@ -1035,56 +1037,62 @@ function renderScoreTab() {
   // Current Over Strip
   root.appendChild(currentOverStrip(inn, tr));
 
-  // Pro Scorer Modifiers + independent commentary language chips
+  // Pro Scorer Modifiers + independent commentary language chips (clearly separated)
   const zoneMeta = SHOT_ZONES.find((z) => z.id === state.selectedShotZone);
-  root.appendChild(el("div", { className: "card stack-xs" }, [
-    el("div", { className: "chip-scroll" }, [
-      el("button", {
-        type: "button",
-        className: state.shortRunNext ? "chip chip-warn" : "chip",
-        text: `${tr.shortRun} (-1)${state.shortRunNext ? " ✓" : ""}`,
-        onClick: () => { state.shortRunNext = !state.shortRunNext; render(); }
-      }),
-      el("button", {
-        type: "button",
-        className: state.selectedShotZone ? "chip chip-active" : "chip",
-        text: zoneMeta ? `📍 ${zoneMeta.shortLabel}` : tr.wagonWheel,
-        onClick: () => openShotZoneModal({
-          currentZone: state.selectedShotZone,
-          onSelect: (z) => { state.selectedShotZone = z; render(); },
-          onClear: () => { state.selectedShotZone = null; render(); }
-        })
-      }),
-      el("button", {
-        type: "button", className: "chip", text: tr.drsReview,
-        disabled: locked,
-        onClick: () => openDrsModal({
-          inn,
-          onApply: async (team, outcome) => {
-            const next = decodeSnapshot(m.snapshotJson);
-            const nInn = activeInnings(next);
-            if (outcome === "LOST") {
-              if (team === "BAT") nInn.drsb = Math.max(0, nInn.drsb - 1);
-              else nInn.drsw = Math.max(0, nInn.drsw - 1);
+  root.appendChild(el("div", { className: "card stack-sm" }, [
+    el("div", { className: "stack-xs" }, [
+      el("span", { className: "field-label", text: "Scorer Tools" }),
+      el("div", { className: "chip-scroll" }, [
+        el("button", {
+          type: "button",
+          className: state.shortRunNext ? "chip chip-warn" : "chip",
+          text: `${tr.shortRun} (-1)${state.shortRunNext ? " ✓" : ""}`,
+          onClick: () => { state.shortRunNext = !state.shortRunNext; render(); }
+        }),
+        el("button", {
+          type: "button",
+          className: state.selectedShotZone ? "chip chip-active" : "chip",
+          text: zoneMeta ? zoneMeta.shortLabel : tr.wagonWheel,
+          onClick: () => openShotZoneModal({
+            currentZone: state.selectedShotZone,
+            onSelect: (z) => { state.selectedShotZone = z; render(); },
+            onClear: () => { state.selectedShotZone = null; render(); }
+          })
+        }),
+        el("button", {
+          type: "button", className: "chip", text: tr.drsReview,
+          disabled: locked,
+          onClick: () => openDrsModal({
+            inn,
+            onApply: async (team, outcome) => {
+              const next = decodeSnapshot(m.snapshotJson);
+              const nInn = activeInnings(next);
+              if (outcome === "LOST") {
+                if (team === "BAT") nInn.drsb = Math.max(0, nInn.drsb - 1);
+                else nInn.drsw = Math.max(0, nInn.drsw - 1);
+              }
+              await saveSnapshotPatch(m, next);
+              showBannerAlert("DRS Verdict", `${team === "BAT" ? nInn.bt : nInn.blt}: ${outcome}`, false);
             }
-            await saveSnapshotPatch(m, next);
-            showBannerAlert("DRS Verdict", `${team === "BAT" ? nInn.bt : nInn.blt}: ${outcome}`, false);
-          }
+          })
+        }),
+        el("button", {
+          type: "button", className: "chip", text: tr.manageSquads,
+          onClick: () => promptManageSquads(m, snap)
         })
-      }),
-      el("button", {
-        type: "button", className: "chip", text: tr.manageSquads,
-        onClick: () => promptManageSquads(m, snap)
-      })
+      ])
     ]),
-    el("div", { className: "chip-scroll" }, [
-      el("span", { className: "tiny muted", style: { alignSelf: "center", paddingInlineEnd: "4px" }, text: "🎙" }),
-      ...LANGUAGES.map((l) => el("button", {
-        type: "button",
-        className: state.commLang === l.code ? "chip chip-accent" : "chip",
-        text: l.native,
-        onClick: () => { state.commLang = l.code; localStorage.setItem("cl_comm_lang", l.code); render(); }
-      }))
+    el("div", { className: "form-subdivider" }),
+    el("div", { className: "stack-xs" }, [
+      el("span", { className: "field-label", text: tr.commLangLabel }),
+      el("div", { className: "chip-scroll" },
+        LANGUAGES.map((l) => el("button", {
+          type: "button",
+          className: state.commLang === l.code ? "chip chip-accent" : "chip",
+          text: l.native,
+          onClick: () => { state.commLang = l.code; localStorage.setItem("cl_comm_lang", l.code); render(); }
+        }))
+      )
     ])
   ]));
 
@@ -1208,19 +1216,21 @@ function renderFeedTab() {
 function renderCommentarySub(m, snap) {
   const tr = t();
   const wrap = el("div", { className: "stack-sm" });
+  const filterChildren = [];
   if (snap.innings2) {
-    wrap.appendChild(el("div", { className: "chip-row" }, [
+    filterChildren.push(el("div", { className: "seg-3" }, [
       ["ALL", tr.all],
       [1, `${snap.innings1.bc} Inn 1`],
       [2, `${snap.innings2.bc} Inn 2`]
     ].map(([k, lbl]) => el("button", {
       type: "button",
-      className: state.commInnings === k ? "chip chip-active" : "chip",
+      className: state.commInnings === k ? "seg-opt active" : "seg-opt",
       text: lbl,
       onClick: () => { state.commInnings = k; render(); }
     }))));
+    filterChildren.push(el("div", { className: "form-subdivider" }));
   }
-  wrap.appendChild(el("div", { className: "chip-scroll" }, [
+  filterChildren.push(el("div", { className: "chip-scroll" }, [
     ["ALL", tr.all], ["WICKETS", tr.fWickets], ["BOUNDARIES", tr.fBoundaries],
     ["MILESTONES", tr.fMilestones], ["EXTRAS", tr.fExtras]
   ].map(([k, lbl]) => el("button", {
@@ -1229,6 +1239,7 @@ function renderCommentarySub(m, snap) {
     text: lbl,
     onClick: () => { state.commFilter = k; render(); }
   }))));
+  wrap.appendChild(el("div", { className: "card stack-xs", style: { padding: "12px" } }, filterChildren));
 
   const filtered = state.balls.filter((b) => {
     if (snap.innings2 && state.commInnings !== "ALL" && Number(b.innings || 1) !== Number(state.commInnings)) return false;
@@ -1246,23 +1257,23 @@ function renderCommentarySub(m, snap) {
 
   filtered.forEach((b) => {
     wrap.appendChild(el("div", { className: "comm-card" }, [
-      el("div", { className: "stack-xs center-col", style: { minWidth: "46px" } }, [
+      el("div", { className: "comm-over-col" }, [
         ballPill(b.displayLabel),
-        el("span", { className: "tiny muted", text: `${b.overNumber}.${b.ballInOver}` })
+        el("span", { className: "tiny muted mono", text: `${b.overNumber}.${b.ballInOver}` })
       ]),
       el("div", { className: "comm-body" }, [
-        el("div", { className: "row-between" }, [
-          el("div", { className: "row-gap", style: { gap: "5px", minWidth: "0" } }, [
-            snap.innings2 ? el("span", { className: "tag", style: { fontSize: "9px", padding: "1px 5px" }, text: `INN ${b.innings || 1}` }) : null,
-            el("span", { className: "tiny muted", text: `${b.bowlerName} → ${b.batterName}` })
+        el("div", { className: "row-between", style: { gap: "6px" } }, [
+          el("div", { className: "row-gap min-w-0", style: { gap: "5px", flex: "1" } }, [
+            snap.innings2 ? el("span", { className: "tag", style: { fontSize: "9px", padding: "1px 5px", flexShrink: 0 }, text: `INN ${b.innings || 1}` }) : null,
+            el("span", { className: "tiny muted text-ellipsis", text: `${b.bowlerName} → ${b.batterName}` })
           ]),
-          el("strong", { className: "tiny accent-text", text: `${b.teamScoreAfter}/${b.teamWicketsAfter}` })
+          el("strong", { className: "tiny accent-text mono", style: { flexShrink: 0 }, text: `${b.teamScoreAfter}/${b.teamWicketsAfter}` })
         ]),
         b.milestoneTag ? el("span", { className: "tag tag-gold", style: { alignSelf: "flex-start" }, text: b.milestoneTag }) : null,
         el("div", { className: "small", text: expandLegacyDismissals(b.commentary, state.commLang) })
       ]),
       el("button", {
-        type: "button", className: "icon-btn", "aria-label": "Speak commentary",
+        type: "button", className: "icon-btn", style: { flexShrink: 0 }, "aria-label": "Speak commentary",
         onClick: () => speakText(b.commentary, state.commLang)
       }, [svgIcon("speaker", 16)])
     ]));
@@ -1276,16 +1287,16 @@ function renderScorecardSub(m, snap) {
   const inn = state.scorecardInnings === 2 && snap.innings2 ? snap.innings2 : snap.innings1;
 
   if (snap.innings2) {
-    wrap.appendChild(el("div", { className: "chip-row" }, [
-      el("button", { type: "button", className: state.scorecardInnings === 1 ? "chip chip-active" : "chip", text: `${snap.innings1.bc} ${snap.innings1.r}/${snap.innings1.w}`, onClick: () => { state.scorecardInnings = 1; render(); } }),
-      el("button", { type: "button", className: state.scorecardInnings === 2 ? "chip chip-active" : "chip", text: `${snap.innings2.bc} ${snap.innings2.r}/${snap.innings2.w}`, onClick: () => { state.scorecardInnings = 2; render(); } })
+    wrap.appendChild(el("div", { className: "seg-2" }, [
+      el("button", { type: "button", className: state.scorecardInnings === 1 ? "seg-opt active" : "seg-opt", text: `${snap.innings1.bc} ${snap.innings1.r}/${snap.innings1.w}`, onClick: () => { state.scorecardInnings = 1; render(); } }),
+      el("button", { type: "button", className: state.scorecardInnings === 2 ? "seg-opt active" : "seg-opt", text: `${snap.innings2.bc} ${snap.innings2.r}/${snap.innings2.w}`, onClick: () => { state.scorecardInnings = 2; render(); } })
     ]));
   }
 
   wrap.appendChild(el("div", { className: "card stack-xs" }, [
     el("div", { className: "row-between" }, [
-      el("strong", { text: `${inn.bt} — ${inn.r}/${inn.w} (${oversText(inn.lb)} ov)` }),
-      el("button", { type: "button", className: "btn btn-ghost btn-sm", text: tr.share, onClick: () => openMatchSummaryShareModal({ match: m, snap, t: tr, showToast }) })
+      el("strong", { className: "min-w-0 text-ellipsis", text: `${inn.bt} — ${inn.r}/${inn.w} (${oversText(inn.lb)} ov)` }),
+      el("button", { type: "button", className: "btn btn-ghost btn-sm", style: { flexShrink: 0 }, text: tr.share, onClick: () => openMatchSummaryShareModal({ match: m, snap, t: tr, showToast }) })
     ]),
     el("span", { className: "tiny muted", text: `${m.venue} • ${snap.pitch}${snap.umpires ? ` • Ump: ${snap.umpires}` : ""} • DRS: ${inn.bc} ${inn.drsb} | ${inn.blc} ${inn.drsw}` })
   ]));
@@ -1359,9 +1370,9 @@ function renderAnalyticsSub(m, snap) {
   const inn = state.analyticsInnings === 2 && snap.innings2 ? snap.innings2 : snap.innings1;
 
   if (snap.innings2) {
-    wrap.appendChild(el("div", { className: "chip-row" }, [
-      el("button", { type: "button", className: state.analyticsInnings === 1 ? "chip chip-active" : "chip", text: `${snap.innings1.bc} Inn 1`, onClick: () => { state.analyticsInnings = 1; render(); } }),
-      el("button", { type: "button", className: state.analyticsInnings === 2 ? "chip chip-active" : "chip", text: `${snap.innings2.bc} Inn 2`, onClick: () => { state.analyticsInnings = 2; render(); } })
+    wrap.appendChild(el("div", { className: "seg-2" }, [
+      el("button", { type: "button", className: state.analyticsInnings === 1 ? "seg-opt active" : "seg-opt", text: `${snap.innings1.bc} Inn 1`, onClick: () => { state.analyticsInnings = 1; render(); } }),
+      el("button", { type: "button", className: state.analyticsInnings === 2 ? "seg-opt active" : "seg-opt", text: `${snap.innings2.bc} Inn 2`, onClick: () => { state.analyticsInnings = 2; render(); } })
     ]));
   }
 
@@ -1406,13 +1417,16 @@ function renderAnalyticsSub(m, snap) {
   wrap.appendChild(el("div", { className: "card stack-xs" }, [
     el("strong", { text: tr.mvpLeaderboard }),
     mvp.length
-      ? el("div", { className: "stack-xs" }, mvp.map((p, i) =>
-          el("div", { className: "row-between", style: { padding: "6px 0", borderBottom: "1px solid var(--outline-soft)" } }, [
-            el("div", { className: "stack-xs" }, [
-              el("strong", { text: `#${i + 1} ${p.name} (${p.teamCode})` }),
-              el("span", { className: "tiny muted", text: p.summary })
+      ? el("div", { className: "list-clean" }, mvp.map((p, i) =>
+          el("div", { className: "list-row row-between" }, [
+            el("div", { className: "row-gap min-w-0", style: { flex: "1" } }, [
+              el("span", { className: "rank-badge mono", text: String(i + 1) }),
+              el("div", { className: "stack-0 min-w-0" }, [
+                el("strong", { className: "small text-ellipsis", text: `${p.name} (${p.teamCode})` }),
+                el("span", { className: "tiny muted text-ellipsis", text: p.summary })
+              ])
             ]),
-            el("span", { className: "tag tag-gold", text: `${p.points} pts` })
+            el("span", { className: "tag tag-gold", style: { flexShrink: 0 }, text: `${p.points} pts` })
           ])
         ))
       : el("span", { className: "muted small", text: "Score deliveries to compute MVP leaderboard." })
@@ -1505,8 +1519,8 @@ function renderStreamTab() {
   stage.appendChild(el("div", { className: "stream-bug", text: `${inn.bc} ${inn.r}/${inn.w} (${oversText(inn.lb)}) • CRR ${runRate(inn.r, inn.lb)}` }));
   root.appendChild(stage);
 
-  // Actions Row
-  root.appendChild(el("div", { className: "row-gap wrap" }, [
+  // Actions Row (balanced clean grid)
+  root.appendChild(el("div", { className: safeHttps ? "stream-actions-grid three" : "stream-actions-grid" }, [
     el("button", {
       type: "button", className: "btn btn-primary btn-sm", text: safeHttps ? tr.changeStream : tr.connectStream,
       onClick: () => openStreamUrlModal({
@@ -1533,10 +1547,10 @@ function renderStreamTab() {
     el("button", { type: "button", className: "btn btn-ghost btn-sm", text: tr.sharePoster, onClick: () => openMatchSummaryShareModal({ match: m, snap, t: tr, showToast }) })
   ]));
 
-  // Live Audio Commentary Card
-  root.appendChild(el("div", { className: "card" }, [
-    el("div", { className: "toggle-row" }, [
-      el("div", { className: "stack-xs" }, [
+  // Live Audio Commentary Card (separated cleanly)
+  root.appendChild(el("div", { className: "card stack-sm" }, [
+    el("div", { className: "toggle-row", style: { borderBottom: 0, padding: 0 } }, [
+      el("div", { className: "stack-0" }, [
         el("strong", { text: tr.liveAudio }),
         el("span", { className: "tiny muted", text: tr.audioSub })
       ]),
@@ -1550,14 +1564,18 @@ function renderStreamTab() {
         }
       })
     ]),
-    el("div", { className: "chip-row", style: { marginTop: "8px" } },
-      LANGUAGES.map((l) => el("button", {
-        type: "button",
-        className: state.commLang === l.code ? "chip chip-active" : "chip",
-        text: l.native,
-        onClick: () => { state.commLang = l.code; localStorage.setItem("cl_comm_lang", l.code); render(); }
-      }))
-    )
+    el("div", { className: "form-subdivider" }),
+    el("div", { className: "stack-xs" }, [
+      el("span", { className: "field-label", text: tr.commLangLabel }),
+      el("div", { className: "chip-row" },
+        LANGUAGES.map((l) => el("button", {
+          type: "button",
+          className: state.commLang === l.code ? "chip chip-active" : "chip",
+          text: l.native,
+          onClick: () => { state.commLang = l.code; localStorage.setItem("cl_comm_lang", l.code); render(); }
+        }))
+      )
+    ])
   ]));
 
   // Broadcast Radar Card
@@ -1567,8 +1585,8 @@ function renderStreamTab() {
     el("strong", { text: tr.broadcastRadar }),
     winProbabilityBar(inn.bc, inn.blc, winProbabilityBatting(m, inn, snap.superOver), tr.winProb),
     el("div", { className: "grid-2" }, [
-      el("div", { className: "kpi-tile" }, [el("strong", { text: `${striker.r}(${striker.b})` }), el("span", { text: `${tr.striker}: ${striker.nm}` })]),
-      el("div", { className: "kpi-tile" }, [el("strong", { text: `${bowler.w}/${bowler.r}` }), el("span", { text: `${tr.bowler}: ${bowler.nm}` })])
+      el("div", { className: "kpi-tile min-w-0" }, [el("strong", { text: `${striker.r}(${striker.b})` }), el("span", { className: "text-ellipsis", text: `${tr.striker}: ${striker.nm}` })]),
+      el("div", { className: "kpi-tile min-w-0" }, [el("strong", { text: `${bowler.w}/${bowler.r}` }), el("span", { className: "text-ellipsis", text: `${tr.bowler}: ${bowler.nm}` })])
     ]),
     el("span", { className: "tiny muted", text: `${m.venue} • ${snap.pitch} • DRS: ${inn.bc} ${inn.drsb} | ${inn.blc} ${inn.drsw}` })
   ]));
@@ -1580,11 +1598,11 @@ function renderStreamTab() {
   root.appendChild(el("div", { className: "card stack-xs" }, [
     el("strong", { text: tr.keyMoments }),
     highlights.length
-      ? el("div", { className: "stack-xs" }, highlights.map((h) =>
-          el("div", { className: "row-gap", style: { padding: "6px 0", borderBottom: "1px solid var(--outline-soft)" } }, [
+      ? el("div", { className: "list-clean" }, highlights.map((h) =>
+          el("div", { className: "list-row row-gap" }, [
             ballPill(h.displayLabel),
-            el("div", { className: "stack-xs", style: { flex: "1" } }, [
-              el("strong", { className: "tiny", text: `${h.overNumber}.${h.ballInOver} • ${h.teamScoreAfter}/${h.teamWicketsAfter}` }),
+            el("div", { className: "stack-0 min-w-0", style: { flex: "1" } }, [
+              el("strong", { className: "tiny mono", text: `${h.overNumber}.${h.ballInOver} • ${h.teamScoreAfter}/${h.teamWicketsAfter}` }),
               el("span", { className: "tiny muted", text: expandLegacyDismissals(h.commentary, state.commLang) })
             ])
           ])
@@ -1620,7 +1638,7 @@ function renderProfileTab() {
           el("span", { className: state.isGuest ? "tag tag-gold" : "tag tag-primary", style: { alignSelf: "flex-start" }, text: state.isGuest ? tr.localGuestLabel : tr.cloudSynced })
         ])
       ]),
-      el("div", { className: "row-gap wrap" }, [
+      el("div", { className: "profile-actions-grid" }, [
         el("button", { type: "button", className: "btn btn-primary btn-sm", text: tr.editProfile, onClick: () => openEditProfileModal({
           profile: p, t: tr,
           onSave: async (next) => {
@@ -1631,7 +1649,7 @@ function renderProfileTab() {
             render();
           }
         }) }),
-        el("button", { type: "button", className: "btn btn-ghost btn-sm", style: { background: "rgba(17,27,34,0.75)", color: "#ECF3F8" }, text: tr.logStats, onClick: () => openLogStatModal({
+        el("button", { type: "button", className: "btn btn-ghost btn-sm hero-ghost-btn", text: tr.logStats, onClick: () => openLogStatModal({
           t: tr,
           onSave: async (entry) => {
             const uid = state.isGuest ? "guest" : state.user?.uid;
@@ -1641,11 +1659,11 @@ function renderProfileTab() {
             render();
           }
         }) }),
-        el("button", { type: "button", className: "btn btn-ghost btn-sm", style: { background: "rgba(17,27,34,0.75)", color: "#ECF3F8" }, text: tr.share, onClick: async () => {
+        el("button", { type: "button", className: "btn btn-ghost btn-sm hero-ghost-btn", text: tr.share, onClick: async () => {
           const r = await shareCareerCard(p);
           showToast(r === "copied" ? "Career card copied" : "Shared");
         } }),
-        el("button", { type: "button", className: "btn btn-ghost btn-sm danger-text", style: { background: "rgba(69,10,10,0.65)", color: "#FECACA", borderColor: "rgba(239,68,68,0.45)" }, text: state.isGuest ? tr.exitGuest : tr.signOut, onClick: handleSignOutOrExitGuest })
+        el("button", { type: "button", className: "btn btn-ghost btn-sm hero-danger-btn", text: state.isGuest ? tr.exitGuest : tr.signOut, onClick: handleSignOutOrExitGuest })
       ])
     ])
   ]));
@@ -1655,7 +1673,10 @@ function renderProfileTab() {
     root.appendChild(el("div", { className: "card stack-xs" }, [
       el("strong", { text: tr.guestBannerTitle }),
       el("p", { className: "tiny muted", style: { margin: 0 }, text: tr.guestBannerSub }),
-      el("button", { type: "button", className: "btn btn-google btn-full", text: tr.signInGoogle, onClick: handleGoogleSignIn })
+      el("button", { type: "button", className: "btn btn-google btn-full", onClick: handleGoogleSignIn }, [
+        googleIcon(18),
+        el("span", { text: tr.signInGoogle })
+      ])
     ]));
   }
 
@@ -1677,13 +1698,13 @@ function renderProfileTab() {
   root.appendChild(el("div", { className: "card stack-xs" }, [
     el("div", { className: "row-between" }, [
       el("strong", { text: tr.careerBadges }),
-      el("span", { className: "tiny accent-text", text: `${badges.filter((b) => b.unlocked).length}/${badges.length} ${tr.unlocked}` })
+      el("span", { className: "tag tag-primary tag-pill", text: `${badges.filter((b) => b.unlocked).length}/${badges.length} ${tr.unlocked}` })
     ]),
     el("div", { className: "badge-grid" }, badges.map((b) =>
       el("div", { className: b.unlocked ? "badge-tile unlocked" : "badge-tile" }, [
-        el("span", { className: "badge-icon" }, [svgIcon("trophy", 20)]),
-        el("div", { className: "stack-xs" }, [
-          el("strong", { className: "tiny", text: b.title }),
+        el("span", { className: "badge-icon" }, [svgIcon("trophy", 18)]),
+        el("div", { className: "stack-0 min-w-0" }, [
+          el("strong", { className: "tiny text-ellipsis", text: b.title }),
           el("span", { className: "tiny muted", text: b.subtitle })
         ])
       ])
@@ -1695,33 +1716,34 @@ function renderProfileTab() {
     el("strong", { text: tr.langSettings }),
     el("div", { className: "stack-xs" }, [
       el("span", { className: "field-label", text: tr.appLangLabel }),
-      el("div", { className: "chip-row" }, LANGUAGES.map((l) => el("button", {
+      el("div", { className: "grid-2" }, LANGUAGES.map((l) => el("button", {
         type: "button",
-        className: state.appLang === l.code ? "chip chip-active" : "chip",
+        className: state.appLang === l.code ? "chip chip-active chip-fill" : "chip chip-fill",
         text: l.native,
         onClick: () => { state.appLang = l.code; localStorage.setItem("cl_app_lang", l.code); applyThemeAndDir(); render(); }
       })))
     ]),
+    el("div", { className: "form-subdivider" }),
     el("div", { className: "stack-xs" }, [
       el("span", { className: "field-label", text: tr.commLangLabel }),
       el("span", { className: "tiny muted", text: tr.commLangSub }),
-      el("div", { className: "chip-row" }, LANGUAGES.map((l) => el("button", {
+      el("div", { className: "grid-2" }, LANGUAGES.map((l) => el("button", {
         type: "button",
-        className: state.commLang === l.code ? "chip chip-active" : "chip",
+        className: state.commLang === l.code ? "chip chip-active chip-fill" : "chip chip-fill",
         text: l.native,
         onClick: () => { state.commLang = l.code; localStorage.setItem("cl_comm_lang", l.code); render(); }
       })))
     ])
   ]));
 
-  // Display Theme
+  // Display Theme (clean segmented bar)
   root.appendChild(el("div", { className: "card stack-xs" }, [
     el("strong", { text: tr.displayTheme }),
-    el("div", { className: "chip-row" }, [
+    el("div", { className: "seg-3" }, [
       ["dark", tr.dark], ["light", tr.light], ["system", tr.system]
     ].map(([mode, lbl]) => el("button", {
       type: "button",
-      className: state.themeMode === mode ? "chip chip-active" : "chip",
+      className: state.themeMode === mode ? "seg-opt active" : "seg-opt",
       text: lbl,
       onClick: () => { state.themeMode = mode; localStorage.setItem("cl_theme", mode); applyThemeAndDir(); render(); }
     })))
@@ -1756,11 +1778,17 @@ function renderProfileTab() {
     toggleRow(tr.haptics, "hapticsEnabled", "cl_hap")
   ]));
 
-  // MCC Rules + iPhone Add to Home Screen Tip
-  root.appendChild(el("button", { type: "button", className: "btn btn-ghost btn-full", text: tr.viewRules, onClick: () => openRulesModal(tr) }));
-  root.appendChild(el("div", { className: "card stack-xs" }, [
-    el("strong", { text: tr.installTitle }),
-    el("p", { className: "tiny muted", style: { margin: 0 }, text: tr.installBody })
+  // Resources & Guide
+  root.appendChild(el("div", { className: "card stack-sm" }, [
+    el("button", { type: "button", className: "btn btn-tonal btn-full", onClick: () => openRulesModal(tr) }, [
+      svgIcon("book", 18),
+      el("span", { text: tr.viewRules })
+    ]),
+    el("div", { className: "form-subdivider" }),
+    el("div", { className: "stack-0" }, [
+      el("strong", { className: "small", text: tr.installTitle }),
+      el("p", { className: "tiny muted", style: { margin: 0 }, text: tr.installBody })
+    ])
   ]));
 
   return root;
@@ -1794,11 +1822,11 @@ function render() {
   const m = currentMatch();
 
   const topbar = el("header", { className: "topbar" }, [
-    el("div", { className: "brand-row" }, [
+    el("div", { className: "brand-row min-w-0" }, [
       el("img", { src: "./icons/icon-192.png", alt: "CreaseLive", className: "brand-icon" }),
-      el("div", { className: "stack-xs", style: { gap: "0px" } }, [
+      el("div", { className: "stack-0 min-w-0" }, [
         el("span", { className: "brand-name", text: "CreaseLive" }),
-        m ? el("span", { className: "tiny muted", text: m.title }) : null
+        m ? el("span", { className: "tiny muted text-ellipsis", text: m.title }) : null
       ])
     ]),
     el("div", { className: "topbar-actions" }, [

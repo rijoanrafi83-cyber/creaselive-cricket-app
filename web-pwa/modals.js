@@ -79,11 +79,14 @@ export function openConfirmModal({ title, body, confirmLabel = "Confirm", cancel
 }
 
 export function openRulesModal(t) {
-  const body = el("div", { className: "stack-sm" },
-    MCC_RULES.map(([heading, desc]) =>
-      el("div", { className: "rule-item" }, [
-        el("strong", { text: heading }),
-        el("p", { className: "muted small", text: desc })
+  const body = el("div", { className: "stack-xs" },
+    MCC_RULES.map(([heading, desc], i) =>
+      el("div", { className: "rule-item row-gap", style: { alignItems: "flex-start" } }, [
+        el("span", { className: "rule-num mono", text: String(i + 1).padStart(2, "0") }),
+        el("div", { className: "stack-0 min-w-0", style: { flex: "1" } }, [
+          el("strong", { className: "small", text: heading }),
+          el("p", { className: "muted tiny", text: desc })
+        ])
       ])
     )
   );
@@ -744,21 +747,47 @@ export function openManageSquadsModal({ match, snap, t, onSave }) {
   const origB = [...(snap.sqB || [])];
   let sqA = [...origA];
   let sqB = [...origB];
+  let activeTab = "A";
   const renamesA = {};
   const renamesB = {};
+
+  const tabsWrap = el("div", { className: "seg-2" });
+  const editorSlot = el("div");
 
   const makeEd = (title, initial, onList, renamesObj) => {
     let items = [...initial];
     const box = el("div", { className: "squad-box" });
-    const addIn = el("input", { className: "input", placeholder: "Add player(s), comma separated" });
+    const addIn = el("input", { className: "input", placeholder: "Name(s), comma separated" });
     const listWrap = el("div", { className: "squad-list" });
+    const countEl = el("span", { className: "tiny muted mono" });
+    const clearBtn = el("button", {
+      type: "button",
+      className: "link-btn tiny danger-text",
+      text: "Clear",
+      onClick: () => {
+        items = [];
+        Object.keys(renamesObj).forEach((k) => delete renamesObj[k]);
+        onList([]);
+        draw();
+      }
+    });
     const draw = () => {
+      countEl.textContent = `${items.length} ${items.length === 1 ? "player" : "players"}`;
+      clearBtn.classList.toggle("hidden", items.length === 0);
       while (listWrap.firstChild) listWrap.removeChild(listWrap.firstChild);
+      if (!items.length) {
+        listWrap.appendChild(el("div", {
+          className: "squad-empty muted tiny",
+          text: "No players in this squad yet. Type names separated by commas."
+        }));
+        return;
+      }
       items.forEach((p, idx) => {
         const origName = p;
         const inp = el("input", {
           className: "input squad-name-input",
           value: p,
+          "aria-label": `${title} player ${idx + 1}`,
           onInput: () => {
             const nv = inp.value.trim();
             if (nv) {
@@ -770,18 +799,24 @@ export function openManageSquadsModal({ match, snap, t, onSave }) {
           }
         });
         listWrap.appendChild(el("div", { className: "squad-item" }, [
+          el("span", { className: "squad-num mono tiny", text: `${idx + 1}.` }),
           inp,
-          el("button", { type: "button", className: "icon-btn danger-text", "aria-label": `Remove ${p}`, onClick: () => {
-            items.splice(idx, 1);
-            delete renamesObj[origName];
-            onList(normalizeSquad(items));
-            draw();
-          }}, [svgIcon("close", 16)])
+          el("button", {
+            type: "button",
+            className: "icon-btn danger-text squad-del-btn",
+            "aria-label": `Remove ${p}`,
+            onClick: () => {
+              items.splice(idx, 1);
+              delete renamesObj[origName];
+              onList(normalizeSquad(items));
+              draw();
+            }
+          }, [svgIcon("close", 16)])
         ]));
       });
     };
     const addPlayer = () => {
-      const parts = addIn.value.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
+      const parts = addIn.value.split(/[,;\n،]+/).map((s) => s.trim()).filter(Boolean);
       if (!parts.length) return;
       items = normalizeSquad([...items, ...parts]);
       addIn.value = "";
@@ -791,20 +826,44 @@ export function openManageSquadsModal({ match, snap, t, onSave }) {
     addIn.addEventListener("keydown", (e) => {
       if (e.key === "Enter") { e.preventDefault(); addPlayer(); }
     });
-    box.appendChild(el("strong", { text: `${title} (${items.length})` }));
-    box.appendChild(el("div", { className: "row-gap" }, [
+    box.appendChild(el("div", { className: "row-between" }, [countEl, clearBtn]));
+    box.appendChild(el("div", { className: "squad-add-row" }, [
       addIn,
-      el("button", { type: "button", className: "btn btn-ghost btn-sm", text: "Add", onClick: addPlayer })
+      el("button", { type: "button", className: "btn btn-tonal btn-sm squad-add-btn", onClick: addPlayer }, [
+        svgIcon("plus", 16),
+        el("span", { text: "Add" })
+      ])
     ]));
     box.appendChild(listWrap);
     draw();
     return box;
   };
 
-  const body = el("div", { className: "stack-sm" }, [
-    el("p", { className: "muted tiny", text: "Renaming a player updates live batters, bowlers, fall of wickets, partnerships, and wagon wheel." }),
-    makeEd(match.teamA, sqA, (l) => { sqA = l; }, renamesA),
-    makeEd(match.teamB, sqB, (l) => { sqB = l; }, renamesB)
+  const edA = makeEd(match.teamA, sqA, (l) => { sqA = l; renderTabs(); }, renamesA);
+  const edB = makeEd(match.teamB, sqB, (l) => { sqB = l; renderTabs(); }, renamesB);
+
+  const renderTabs = () => {
+    while (tabsWrap.firstChild) tabsWrap.removeChild(tabsWrap.firstChild);
+    tabsWrap.appendChild(el("button", {
+      type: "button",
+      className: activeTab === "A" ? "seg-opt active" : "seg-opt",
+      text: `${match.teamACode || match.teamA} (${sqA.length})`,
+      onClick: () => { activeTab = "A"; renderTabs(); }
+    }));
+    tabsWrap.appendChild(el("button", {
+      type: "button",
+      className: activeTab === "B" ? "seg-opt active" : "seg-opt",
+      text: `${match.teamBCode || match.teamB} (${sqB.length})`,
+      onClick: () => { activeTab = "B"; renderTabs(); }
+    }));
+    while (editorSlot.firstChild) editorSlot.removeChild(editorSlot.firstChild);
+    editorSlot.appendChild(activeTab === "A" ? edA : edB);
+  };
+  renderTabs();
+
+  const body = el("div", { className: "match-form" }, [
+    el("div", { className: "alert-strip info", style: { justifyContent: "flex-start" }, text: "Renaming a player updates batters, bowlers, fall of wickets, partnerships, and wagon wheel." }),
+    formSection("Select Team Squad", [tabsWrap, editorSlot])
   ]);
 
   openModal(t.manageSquads || "Manage Squads", body, [
@@ -824,7 +883,7 @@ export function openWicketModal({ match, snap, inn, battingSquad, bowlingSquad, 
   let completedRuns = 0;
   const fielderIn = el("input", { className: "input", placeholder: "Fielder / Keeper name (optional)" });
   const nextBatIn = el("input", { className: "input", placeholder: "Next batter name" });
-  const wrap = el("div", { className: "stack-sm" });
+  const wrap = el("div", { className: "match-form" });
 
   const alreadyOut = new Set(inn.bat.filter((b) => b.out).map((b) => b.nm.toLowerCase()));
   const availBatters = (battingSquad || []).filter((n) =>
@@ -839,40 +898,65 @@ export function openWicketModal({ match, snap, inn, battingSquad, bowlingSquad, 
     while (wrap.firstChild) wrap.removeChild(wrap.firstChild);
 
     if (inn.fh) {
-      wrap.appendChild(el("div", { className: "alert-strip warn", text: t.freeHitActive }));
+      wrap.appendChild(el("div", { className: "alert-strip warn", style: { justifyContent: "flex-start" }, text: t.freeHitActive }));
     }
-    wrap.appendChild(el("div", { className: "field-label", text: "Delivery Type" }));
-    wrap.appendChild(chipRow([
-      { id: "NONE", label: "Legal Ball" },
-      { id: "WIDE", label: "Wide + W" },
-      { id: "NO_BALL", label: "No Ball + W" }
-    ], extraType, (k) => { extraType = k; render(); }, (x) => x.label, (x) => x.id));
 
-    wrap.appendChild(el("div", { className: "field-label", text: "Dismissal Mode (MCC Laws)" }));
-    wrap.appendChild(chipRow(types, wicketType, (k) => { wicketType = k; render(); }, (x) => x.label, (x) => x.id));
+    wrap.appendChild(formSection("Delivery Type", [
+      el("div", { className: "seg-3" }, [
+        { id: "NONE", label: "Legal Ball" },
+        { id: "WIDE", label: "Wide + W" },
+        { id: "NO_BALL", label: "No Ball + W" }
+      ].map((x) => el("button", {
+        type: "button",
+        className: extraType === x.id ? "seg-opt active" : "seg-opt",
+        text: x.label,
+        onClick: () => { extraType = x.id; render(); }
+      })))
+    ]));
+
+    wrap.appendChild(formSection("Dismissal Mode (MCC Laws)", [
+      chipRow(types, wicketType, (k) => { wicketType = k; render(); }, (x) => x.label, (x) => x.id)
+    ]));
 
     if (wicketType === "RUN_OUT") {
-      wrap.appendChild(el("div", { className: "field-label", text: "Who is Run Out?" }));
-      wrap.appendChild(chipRow([inn.sn, inn.nsn], dismissedName, (k) => { dismissedName = k; render(); }));
-      wrap.appendChild(el("div", { className: "field-label", text: "Completed Runs Before Run Out" }));
-      wrap.appendChild(chipRow([0, 1, 2, 3], completedRuns, (k) => { completedRuns = k; render(); }, (x) => String(x), (x) => x));
+      wrap.appendChild(formSection("Run Out Details", [
+        el("span", { className: "field-label", text: "Batter Run Out" }),
+        el("div", { className: "seg-2" }, [inn.sn, inn.nsn].map((nm) => el("button", {
+          type: "button",
+          className: dismissedName === nm ? "seg-opt active" : "seg-opt",
+          text: nm,
+          onClick: () => { dismissedName = nm; render(); }
+        }))),
+        el("span", { className: "field-label", text: "Completed Runs Before Run Out" }),
+        chipRow([0, 1, 2, 3], completedRuns, (k) => { completedRuns = k; render(); }, (x) => String(x), (x) => x)
+      ]));
     }
 
     if (["CAUGHT", "RUN_OUT", "STUMPED"].includes(wicketType)) {
-      wrap.appendChild(field("Fielder / Keeper", fielderIn));
-      if (bowlingSquad?.length) {
-        wrap.appendChild(chipRow(bowlingSquad.slice(0, 11), fielderIn.value, (k) => { fielderIn.value = k; render(); }));
-      }
+      wrap.appendChild(formSection("Fielder / Keeper (Optional)", [
+        fielderIn,
+        bowlingSquad?.length ? el("div", { className: "chip-scroll" }, bowlingSquad.slice(0, 11).map((nm) => el("button", {
+          type: "button",
+          className: fielderIn.value === nm ? "chip chip-active" : "chip",
+          text: nm,
+          onClick: () => { fielderIn.value = nm; render(); }
+        }))) : null
+      ]));
     }
 
-    wrap.appendChild(el("div", { className: "row-between" }, [
-      el("span", { className: "field-label", text: "Next Batter" }),
-      el("button", { type: "button", className: "link-btn tiny", text: "Manage Squads", onClick: () => { closeModal(); onManageSquads?.(); } })
-    ]));
-    wrap.appendChild(nextBatIn);
-    if (availBatters.length) {
-      wrap.appendChild(chipRow(availBatters.slice(0, 11), nextBatIn.value, (k) => { nextBatIn.value = k; render(); }));
-    }
+    wrap.appendChild(formSection(
+      "Next Batter",
+      [
+        nextBatIn,
+        availBatters.length ? el("div", { className: "chip-scroll" }, availBatters.slice(0, 11).map((nm) => el("button", {
+          type: "button",
+          className: nextBatIn.value === nm ? "chip chip-active" : "chip",
+          text: nm,
+          onClick: () => { nextBatIn.value = nm; render(); }
+        }))) : null
+      ],
+      el("button", { type: "button", className: "link-btn tiny", style: { padding: "0 4px", minHeight: "24px" }, text: "Manage Squads", onClick: () => { closeModal(); onManageSquads?.(); } })
+    ));
   };
   render();
 
@@ -895,19 +979,26 @@ export function openWicketModal({ match, snap, inn, battingSquad, bowlingSquad, 
 
 export function openExtrasModal({ type, t, onConfirm }) {
   let runs = type === "BYE" || type === "LEG_BYE" ? 1 : 0;
-  const wrap = el("div", { className: "stack-sm" });
+  const wrap = el("div", { className: "match-form" });
   const titles = { WIDE: "Wide Ball (WD)", NO_BALL: "No Ball (NB)", BYE: "Bye (B)", LEG_BYE: "Leg Bye (LB)" };
 
   const render = () => {
     while (wrap.firstChild) wrap.removeChild(wrap.firstChild);
     const total = type === "WIDE" || type === "NO_BALL" ? 1 + runs : runs;
-    wrap.appendChild(el("div", { className: "center-col" }, [
+    wrap.appendChild(el("div", { className: "form-section center-col" }, [
       el("div", { className: "big-kpi", text: `+${total} run${total === 1 ? "" : "s"}` }),
       el("div", { className: "tiny muted", text: type === "NO_BALL" ? "Next legal delivery will be a Free Hit!" : type === "WIDE" ? "Charged to bowler • Not a legal ball" : "Legal ball • Team extra" })
     ]));
     const opts = type === "BYE" || type === "LEG_BYE" ? [1, 2, 3, 4] : [0, 1, 2, 3, 4, 6];
-    wrap.appendChild(el("div", { className: "field-label", text: type === "NO_BALL" ? "Runs off bat" : "Additional runs run" }));
-    wrap.appendChild(chipRow(opts, runs, (k) => { runs = k; render(); }, (x) => String(x), (x) => x));
+    wrap.appendChild(formSection(type === "NO_BALL" ? "Runs Off Bat" : "Additional Runs", [
+      el("div", { className: opts.length === 4 ? "grid-4" : "grid-3" }, opts.map((n) => el("button", {
+        type: "button",
+        className: runs === n ? "chip chip-active chip-fill" : "chip chip-fill",
+        style: { minHeight: "44px" },
+        text: String(n),
+        onClick: () => { runs = n; render(); }
+      })))
+    ]));
   };
   render();
 
@@ -922,16 +1013,19 @@ export function openExtrasModal({ type, t, onConfirm }) {
 }
 
 export function openShotZoneModal({ currentZone, onSelect, onClear }) {
-  const wrap = el("div", { className: "stack-sm" }, [
-    el("p", { className: "muted small", text: "Tag the direction of the next scoring shot for the Wagon Wheel." }),
-    el("div", { className: "grid-2" },
-      SHOT_ZONES.map((z) => el("button", {
-        type: "button",
-        className: currentZone === z.id ? "chip chip-active" : "chip",
-        text: `${z.shortLabel} • ${z.label}`,
-        onClick: () => { closeModal(); onSelect?.(z.id); }
-      }))
-    )
+  const wrap = el("div", { className: "match-form" }, [
+    el("p", { className: "muted small", style: { margin: 0 }, text: "Tag the direction of the next scoring shot for the Wagon Wheel." }),
+    formSection("Field Zones", [
+      el("div", { className: "grid-2" },
+        SHOT_ZONES.map((z) => el("button", {
+          type: "button",
+          className: currentZone === z.id ? "chip chip-active chip-fill" : "chip chip-fill",
+          style: { minHeight: "44px" },
+          text: `${z.shortLabel} • ${z.label}`,
+          onClick: () => { closeModal(); onSelect?.(z.id); }
+        }))
+      )
+    ])
   ]);
   openModal("Wagon Wheel Direction", wrap, [
     el("button", { type: "button", className: "btn btn-ghost", text: "Clear Zone", onClick: () => { closeModal(); onClear?.(); } }),
@@ -942,20 +1036,33 @@ export function openShotZoneModal({ currentZone, onSelect, onClear }) {
 export function openDrsModal({ inn, onApply }) {
   let team = "BAT";
   let outcome = "RETAINED";
-  const wrap = el("div", { className: "stack-sm" });
+  const wrap = el("div", { className: "match-form" });
   const render = () => {
     while (wrap.firstChild) wrap.removeChild(wrap.firstChild);
-    wrap.appendChild(el("div", { className: "field-label", text: "Reviewing Team" }));
-    wrap.appendChild(chipRow([
-      { id: "BAT", label: `${inn.bt} (${inn.drsb} left)` },
-      { id: "BOWL", label: `${inn.blt} (${inn.drsw} left)` }
-    ], team, (k) => { team = k; render(); }, (x) => x.label, (x) => x.id));
-    wrap.appendChild(el("div", { className: "field-label", text: "Third Umpire Verdict" }));
-    wrap.appendChild(chipRow([
-      { id: "OVERTURNED", label: "Overturned (Keep)" },
-      { id: "RETAINED", label: "Umpire's Call (Keep)" },
-      { id: "LOST", label: "Decision Stands (-1)" }
-    ], outcome, (k) => { outcome = k; render(); }, (x) => x.label, (x) => x.id));
+    wrap.appendChild(formSection("Reviewing Team", [
+      el("div", { className: "seg-2" }, [
+        { id: "BAT", label: `${inn.bc || inn.bt} (${inn.drsb} left)` },
+        { id: "BOWL", label: `${inn.blc || inn.blt} (${inn.drsw} left)` }
+      ].map((x) => el("button", {
+        type: "button",
+        className: team === x.id ? "seg-opt active" : "seg-opt",
+        text: x.label,
+        onClick: () => { team = x.id; render(); }
+      })))
+    ]));
+    wrap.appendChild(formSection("Third Umpire Verdict", [
+      el("div", { className: "stack-xs" }, [
+        { id: "OVERTURNED", label: "Overturned (Review Retained)" },
+        { id: "RETAINED", label: "Umpire's Call (Review Retained)" },
+        { id: "LOST", label: "Decision Stands (-1 Review)" }
+      ].map((x) => el("button", {
+        type: "button",
+        className: outcome === x.id ? "chip chip-active chip-fill" : "chip chip-fill",
+        style: { minHeight: "44px", justifyContent: "space-between" },
+        text: x.label,
+        onClick: () => { outcome = x.id; render(); }
+      })))
+    ]));
   };
   render();
   openModal("DRS Review", wrap, [
@@ -969,7 +1076,7 @@ export function openDrsModal({ inn, onApply }) {
 
 export function openBowlerModal({ match, inn, bowlingSquad, onManageSquads, onSelect }) {
   const input = el("input", { className: "input", placeholder: "Enter next bowler name" });
-  const err = el("div", { className: "err-text small" });
+  const err = el("div", { className: "alert-strip danger hidden", role: "alert" });
   const maxOvers = Number(match.maxOversPerBowler || 0);
   const bowledMap = new Map((inn.bwl || []).map((bw) => [bw.nm.toLowerCase(), bw]));
 
@@ -986,17 +1093,19 @@ export function openBowlerModal({ match, inn, bowlingSquad, onManageSquads, onSe
       className: isPrev || maxed ? "chip chip-disabled" : "chip",
       disabled: isPrev || maxed,
       text: lbl,
-      onClick: () => { input.value = name; err.textContent = ""; }
+      onClick: () => { input.value = name; err.classList.add("hidden"); }
     }));
   });
 
-  const body = el("div", { className: "stack-sm" }, [
-    el("div", { className: "row-between" }, [
-      el("span", { className: "field-label", text: "Select Bowler" }),
-      el("button", { type: "button", className: "link-btn tiny", text: "Manage Squads", onClick: () => { closeModal(); onManageSquads?.(); } })
-    ]),
-    input,
-    chips,
+  const body = el("div", { className: "match-form" }, [
+    formSection(
+      "Select Next Bowler",
+      [
+        input,
+        candidates.length ? chips : el("span", { className: "tiny muted", text: "Type a bowler name or add players in Manage Squads." })
+      ],
+      el("button", { type: "button", className: "link-btn tiny", style: { padding: "0 4px", minHeight: "24px" }, text: "Manage Squads", onClick: () => { closeModal(); onManageSquads?.(); } })
+    ),
     err
   ]);
 
@@ -1004,11 +1113,12 @@ export function openBowlerModal({ match, inn, bowlingSquad, onManageSquads, onSe
     el("button", { type: "button", className: "btn btn-ghost", text: "Cancel", onClick: closeModal }),
     el("button", { type: "button", className: "btn btn-primary", text: "Confirm Bowler", onClick: () => {
       const name = input.value.trim();
-      if (!name) { err.textContent = "Enter or tap a bowler."; return; }
-      if (inn.pbn && name.toLowerCase() === inn.pbn.toLowerCase()) { err.textContent = `${name} just bowled the previous over.`; return; }
+      const showE = (m) => { err.textContent = m; err.classList.remove("hidden"); };
+      if (!name) { showE("Enter or tap a bowler."); return; }
+      if (inn.pbn && name.toLowerCase() === inn.pbn.toLowerCase()) { showE(`${name} just bowled the previous over.`); return; }
       const bw = bowledMap.get(name.toLowerCase());
       if (maxOvers > 0 && bw && Math.floor((bw.lb || 0) / 6) >= maxOvers) {
-        err.textContent = `${name} reached the ${maxOvers}-over quota.`;
+        showE(`${name} reached the ${maxOvers}-over quota.`);
         return;
       }
       closeModal();
@@ -1019,18 +1129,20 @@ export function openBowlerModal({ match, inn, bowlingSquad, onManageSquads, onSe
 
 export function openReplaceBatterModal({ currentName, inn, battingSquad, onManageSquads, onConfirm }) {
   const input = el("input", { className: "input", placeholder: "New batter name" });
-  const err = el("div", { className: "err-text small" });
+  const err = el("div", { className: "alert-strip danger hidden", role: "alert" });
   const outSet = new Set((inn.bat || []).filter((b) => b.out).map((b) => b.nm.toLowerCase()));
   const avail = (battingSquad || []).filter((n) => !outSet.has(n.toLowerCase()) && n.toLowerCase() !== inn.sn.toLowerCase() && n.toLowerCase() !== inn.nsn.toLowerCase());
 
-  const body = el("div", { className: "stack-sm" }, [
-    el("p", { className: "muted small", text: `Replace or retire ${currentName}.` }),
-    el("div", { className: "row-between" }, [
-      el("span", { className: "field-label", text: "Incoming Batter" }),
-      el("button", { type: "button", className: "link-btn tiny", text: "Manage Squads", onClick: () => { closeModal(); onManageSquads?.(); } })
-    ]),
-    input,
-    avail.length ? chipRow(avail, "", (k) => { input.value = k; err.textContent = ""; }) : null,
+  const body = el("div", { className: "match-form" }, [
+    el("div", { className: "alert-strip info", style: { justifyContent: "flex-start" }, text: `Replace or retire ${currentName}.` }),
+    formSection(
+      "Incoming Batter",
+      [
+        input,
+        avail.length ? chipRow(avail, "", (k) => { input.value = k; err.classList.add("hidden"); }) : el("span", { className: "tiny muted", text: "Type incoming batter name or manage squads." })
+      ],
+      el("button", { type: "button", className: "link-btn tiny", style: { padding: "0 4px", minHeight: "24px" }, text: "Manage Squads", onClick: () => { closeModal(); onManageSquads?.(); } })
+    ),
     err
   ]);
 
@@ -1038,9 +1150,10 @@ export function openReplaceBatterModal({ currentName, inn, battingSquad, onManag
     el("button", { type: "button", className: "btn btn-ghost", text: "Cancel", onClick: closeModal }),
     el("button", { type: "button", className: "btn btn-primary", text: "Replace", onClick: () => {
       const name = input.value.trim();
-      if (!name) { err.textContent = "Enter replacement batter name."; return; }
+      const showE = (m) => { err.textContent = m; err.classList.remove("hidden"); };
+      if (!name) { showE("Enter replacement batter name."); return; }
       const other = currentName === inn.sn ? inn.nsn : inn.sn;
-      if (name.toLowerCase() === other.toLowerCase()) { err.textContent = "Already batting at the other end."; return; }
+      if (name.toLowerCase() === other.toLowerCase()) { showE("Already batting at the other end."); return; }
       closeModal();
       onConfirm?.(name);
     }})
@@ -1051,13 +1164,17 @@ export function openStart2ndInningsModal({ snap, batSquad, bowlSquad, onConfirm 
   const o1 = el("input", { className: "input", value: batSquad?.[0] || "", placeholder: "Opener 1" });
   const o2 = el("input", { className: "input", value: batSquad?.[1] || "", placeholder: "Opener 2" });
   const bw = el("input", { className: "input", value: bowlSquad?.[0] || "", placeholder: "Opening Bowler" });
-  const err = el("div", { className: "err-text small" });
+  const err = el("div", { className: "alert-strip danger hidden", role: "alert" });
   const target = (snap.innings1?.r || 0) + 1;
-  const body = el("div", { className: "stack-sm" }, [
-    el("div", { className: "alert-strip info", text: `${snap.innings1.blt} need ${target} runs to win.` }),
-    field(`${snap.innings1.blt} Opener 1`, o1),
-    field(`${snap.innings1.blt} Opener 2`, o2),
-    field(`${snap.innings1.bt} Opening Bowler`, bw),
+  const body = el("div", { className: "match-form" }, [
+    el("div", { className: "alert-strip info", style: { justifyContent: "flex-start" }, text: `${snap.innings1.blt} need ${target} runs to win.` }),
+    formSection(`Opening Batters • ${snap.innings1.blc}`, [
+      field("Opener 1 (Striker)", o1),
+      field("Opener 2 (Non-Striker)", o2)
+    ]),
+    formSection(`Opening Bowler • ${snap.innings1.bc}`, [
+      field("Bowler Name", bw)
+    ]),
     err
   ]);
   openModal("Start 2nd Innings", body, [
@@ -1065,7 +1182,11 @@ export function openStart2ndInningsModal({ snap, batSquad, bowlSquad, onConfirm 
     el("button", { type: "button", className: "btn btn-primary", text: "Start Chase", onClick: () => {
       const n1 = o1.value.trim() || `${snap.innings1.blc} Opener 1`;
       const n2 = o2.value.trim() || `${snap.innings1.blc} Opener 2`;
-      if (n1.toLowerCase() === n2.toLowerCase()) { err.textContent = "Opener 1 and Opener 2 must be different."; return; }
+      if (n1.toLowerCase() === n2.toLowerCase()) {
+        err.textContent = "Opener 1 and Opener 2 must be different.";
+        err.classList.remove("hidden");
+        return;
+      }
       closeModal();
       onConfirm?.(n1, n2, bw.value.trim() || `${snap.innings1.bc} Bowler 1`);
     }})
@@ -1079,12 +1200,16 @@ export function openSuperOverModal({ match, snap, onConfirm }) {
   const o1 = el("input", { className: "input", placeholder: `${firstBatTeam} Opener 1` });
   const o2 = el("input", { className: "input", placeholder: `${firstBatTeam} Opener 2` });
   const bw = el("input", { className: "input", placeholder: `${firstBowlTeam} Bowler` });
-  const err = el("div", { className: "err-text small" });
-  const body = el("div", { className: "stack-sm" }, [
-    el("p", { className: "muted small", text: `ICC Rule: ${firstBatTeam} bats first • 1 over • max 2 wickets • 1 DRS.` }),
-    field("Opener 1", o1),
-    field("Opener 2", o2),
-    field("Bowler", bw),
+  const err = el("div", { className: "alert-strip danger hidden", role: "alert" });
+  const body = el("div", { className: "match-form" }, [
+    el("div", { className: "alert-strip warn", style: { justifyContent: "flex-start" }, text: `ICC Rule: ${firstBatTeam} bats first • 1 over • max 2 wickets • 1 DRS.` }),
+    formSection(`Batting First • ${firstBatTeam}`, [
+      field("Opener 1", o1),
+      field("Opener 2", o2)
+    ]),
+    formSection(`Bowling First • ${firstBowlTeam}`, [
+      field("Bowler Name", bw)
+    ]),
     err
   ]);
   openModal("Start Super Over", body, [
@@ -1092,7 +1217,11 @@ export function openSuperOverModal({ match, snap, onConfirm }) {
     el("button", { type: "button", className: "btn btn-primary", text: "Start Super Over", onClick: () => {
       const n1 = o1.value.trim();
       const n2 = o2.value.trim();
-      if (n1 && n2 && n1.toLowerCase() === n2.toLowerCase()) { err.textContent = "Opener 1 and Opener 2 must be different."; return; }
+      if (n1 && n2 && n1.toLowerCase() === n2.toLowerCase()) {
+        err.textContent = "Opener 1 and Opener 2 must be different.";
+        err.classList.remove("hidden");
+        return;
+      }
       closeModal();
       onConfirm?.(firstBatTeam, firstBowlTeam, n1, n2, bw.value.trim());
     }})
@@ -1105,17 +1234,29 @@ export function openEditProfileModal({ profile, t, onSave }) {
   let role = profile.playerRole || "ALL_ROUNDER";
   let batStyle = profile.battingStyle || "RIGHT_HAND";
   let bowlStyle = profile.bowlingStyle || "FAST";
-  const wrap = el("div", { className: "stack-sm" });
+  const wrap = el("div", { className: "match-form" });
   const render = () => {
     while (wrap.firstChild) wrap.removeChild(wrap.firstChild);
-    wrap.appendChild(field("Display Name", nameIn));
-    wrap.appendChild(field("Favorite Team", teamIn));
-    wrap.appendChild(el("div", { className: "field-label", text: "Player Role" }));
-    wrap.appendChild(chipRow(PLAYER_ROLES, role, (k) => { role = k; render(); }, (x) => x.label, (x) => x.id));
-    wrap.appendChild(el("div", { className: "field-label", text: "Batting Style" }));
-    wrap.appendChild(chipRow(BATTING_STYLES, batStyle, (k) => { batStyle = k; render(); }, (x) => x.label, (x) => x.id));
-    wrap.appendChild(el("div", { className: "field-label", text: "Bowling Style" }));
-    wrap.appendChild(chipRow(BOWLING_STYLES, bowlStyle, (k) => { bowlStyle = k; render(); }, (x) => x.label, (x) => x.id));
+    wrap.appendChild(formSection("Player Identity", [
+      field("Display Name", nameIn),
+      field("Favorite Team", teamIn)
+    ]));
+    wrap.appendChild(formSection("Playing Style", [
+      el("div", { className: "stack-xs" }, [
+        el("span", { className: "field-label", text: "Player Role" }),
+        chipRow(PLAYER_ROLES, role, (k) => { role = k; render(); }, (x) => x.label, (x) => x.id)
+      ]),
+      el("div", { className: "form-subdivider" }),
+      el("div", { className: "stack-xs" }, [
+        el("span", { className: "field-label", text: "Batting Style" }),
+        chipRow(BATTING_STYLES, batStyle, (k) => { batStyle = k; render(); }, (x) => x.label, (x) => x.id)
+      ]),
+      el("div", { className: "form-subdivider" }),
+      el("div", { className: "stack-xs" }, [
+        el("span", { className: "field-label", text: "Bowling Style" }),
+        chipRow(BOWLING_STYLES, bowlStyle, (k) => { bowlStyle = k; render(); }, (x) => x.label, (x) => x.id)
+      ])
+    ]));
   };
   render();
   openModal(t.editProfile || "Edit Profile", wrap, [
@@ -1135,20 +1276,28 @@ export function openEditProfileModal({ profile, t, onSave }) {
 }
 
 export function openLogStatModal({ t, onSave }) {
-  const runs = el("input", { className: "input", type: "number", value: "0", min: "0" });
-  const balls = el("input", { className: "input", type: "number", value: "0", min: "0" });
-  const fours = el("input", { className: "input", type: "number", value: "0", min: "0" });
-  const sixes = el("input", { className: "input", type: "number", value: "0", min: "0" });
-  const wkts = el("input", { className: "input", type: "number", value: "0", min: "0", max: "10" });
-  const overs = el("input", { className: "input", type: "number", value: "0", min: "0", step: "0.1" });
-  const conc = el("input", { className: "input", type: "number", value: "0", min: "0" });
-  const gotOut = el("input", { type: "checkbox" });
-  const err = el("div", { className: "err-text small" });
-  const body = el("div", { className: "stack-sm" }, [
-    el("div", { className: "grid-2" }, [field("Runs Scored", runs), field("Balls Faced", balls)]),
-    el("div", { className: "grid-2" }, [field("4s", fours), field("6s", sixes)]),
-    el("label", { className: "row-gap small" }, [gotOut, el("span", { text: "Dismissed (Got Out)" })]),
-    el("div", { className: "grid-3" }, [field("Wickets", wkts), field("Overs (e.g. 3.4)", overs), field("Runs Conc.", conc)]),
+  const runs = el("input", { className: "input mono", type: "number", value: "0", min: "0" });
+  const balls = el("input", { className: "input mono", type: "number", value: "0", min: "0" });
+  const fours = el("input", { className: "input mono", type: "number", value: "0", min: "0" });
+  const sixes = el("input", { className: "input mono", type: "number", value: "0", min: "0" });
+  const wkts = el("input", { className: "input mono", type: "number", value: "0", min: "0", max: "10" });
+  const overs = el("input", { className: "input mono", type: "number", value: "0", min: "0", step: "0.1" });
+  const conc = el("input", { className: "input mono", type: "number", value: "0", min: "0" });
+  const gotOut = el("input", { type: "checkbox", className: "switch" });
+  const err = el("div", { className: "alert-strip danger hidden", role: "alert" });
+  const body = el("div", { className: "match-form" }, [
+    formSection("Batting Performance", [
+      el("div", { className: "grid-2" }, [field("Runs Scored", runs), field("Balls Faced", balls)]),
+      el("div", { className: "grid-2" }, [field("4s Hit", fours), field("6s Hit", sixes)]),
+      el("label", { className: "toggle-row", style: { borderBottom: 0, paddingBottom: 0 } }, [
+        el("span", { className: "small", text: "Dismissed (Got Out)" }),
+        gotOut
+      ])
+    ]),
+    formSection("Bowling Performance", [
+      el("div", { className: "grid-2" }, [field("Wickets Taken", wkts), field("Overs (e.g. 3.4)", overs)]),
+      field("Runs Conceded", conc)
+    ]),
     err
   ]);
   openModal(t.logStats || "Log Match Performance", body, [
@@ -1156,9 +1305,10 @@ export function openLogStatModal({ t, onSave }) {
     el("button", { type: "button", className: "btn btn-primary", text: t.save, onClick: () => {
       const ovVal = Math.max(0, Number(overs.value || 0));
       const dec = Math.round((ovVal - Math.floor(ovVal)) * 10);
-      if (dec > 5) { err.textContent = "Overs decimal must be .0 to .5 (6 balls per over)."; return; }
+      const showE = (m) => { err.textContent = m; err.classList.remove("hidden"); };
+      if (dec > 5) { showE("Overs decimal must be .0 to .5 (6 balls per over)."); return; }
       if (Number(runs.value) < 0 || Number(balls.value) < 0 || Number(conc.value) < 0) {
-        err.textContent = "Stats cannot be negative.";
+        showE("Stats cannot be negative.");
         return;
       }
       closeModal();
@@ -1172,10 +1322,12 @@ export function openLogStatModal({ t, onSave }) {
 
 export function openStreamUrlModal({ currentUrl, t, onSave }) {
   const input = el("input", { className: "input", type: "url", value: currentUrl || "", placeholder: "https://example.com/live/stream.m3u8" });
-  const err = el("div", { className: "err-text small" });
-  const body = el("div", { className: "stack-sm" }, [
-    el("p", { className: "muted small", text: "Paste a direct HTTPS .m3u8 (HLS) or .mp4 stream URL. Insecure http:// URLs are blocked." }),
-    field("Live Stream URL", input),
+  const err = el("div", { className: "alert-strip danger hidden", role: "alert" });
+  const body = el("div", { className: "match-form" }, [
+    formSection("Stream Source", [
+      el("p", { className: "muted tiny", style: { margin: 0 }, text: "Paste a direct HTTPS .m3u8 (HLS) or .mp4 stream URL. Insecure http:// URLs are blocked." }),
+      field("Live Stream URL", input)
+    ]),
     err
   ]);
   openModal(t.connectStream || "Live Stream URL", body, [
@@ -1188,6 +1340,7 @@ export function openStreamUrlModal({ currentUrl, t, onSave }) {
           if (parsed.protocol !== "https:" || !parsed.hostname) throw new Error();
         } catch (_) {
           err.textContent = "Enter a valid https:// stream URL.";
+          err.classList.remove("hidden");
           return;
         }
       }
