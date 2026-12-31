@@ -1308,6 +1308,76 @@ table.sc-table td { padding: 9px 4px; border-bottom: 1px solid var(--outline-sof
   place-items: center;
   flex-shrink: 0;
 }
+
+/* Head-to-Head Match Preview Panel */
+.h2h-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--surface-highest);
+  color: var(--muted);
+  padding: 6px 10px;
+  min-height: 30px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.h2h-btn:active { background: var(--primary-container); color: var(--on-primary-container); }
+.h2h-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  text-align: center;
+  padding: 4px 0;
+}
+.h2h-kpi { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
+.h2h-kpi-val { font-family: var(--font-display); font-size: 32px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; color: var(--muted); }
+.h2h-kpi-val.win-a { color: var(--primary); }
+.h2h-kpi-val.win-b { color: var(--tertiary); }
+.h2h-split {
+  display: flex;
+  height: 8px;
+  border-radius: 99px;
+  overflow: hidden;
+  background: var(--surface-highest);
+}
+.h2h-seg-a { background: var(--primary); }
+.h2h-seg-t { background: var(--outline); }
+.h2h-seg-b { background: var(--tertiary); }
+.h2h-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+.h2h-val {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.h2h-val.win-a { color: var(--primary); font-weight: 800; }
+.h2h-val.win-b { color: var(--tertiary); font-weight: 800; }
+.h2h-label {
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.h2h-meeting {
+  background: var(--surface);
+  border: 1px solid var(--outline-soft);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .poster-img { width: 100%; max-width: 360px; border-radius: 16px; border: 1px solid var(--outline); box-shadow: var(--shadow); }
 
 /* Modals */

@@ -293,6 +293,175 @@ export function computeMvpLeaderboard(match) {
     .slice(0, 5);
 }
 
+/**
+ * Computes real head-to-head statistics between two playing teams from saved/synced matches.
+ * Matches teams case-insensitively by full name or short code in either home/away order.
+ */
+export function computeHeadToHead(matches, teamA, teamACode, teamB, teamBCode, formatFilter = "ALL") {
+  const normAName = String(teamA || "").trim().toLowerCase();
+  const normACode = String(teamACode || "").trim().toLowerCase();
+  const normBName = String(teamB || "").trim().toLowerCase();
+  const normBCode = String(teamBCode || "").trim().toLowerCase();
+
+  const matchesSide = (candName, candCode, targetName, targetCode) => {
+    const cn = String(candName || "").trim().toLowerCase();
+    const cc = String(candCode || "").trim().toLowerCase();
+    if (targetName && cn && cn === targetName) return true;
+    if (targetCode && cc && cc === targetCode) return true;
+    if (targetCode && cn && cn === targetCode) return true;
+    if (targetName && cc && cc === targetName) return true;
+    return false;
+  };
+
+  const sideOf = (candName, candCode) => {
+    if (matchesSide(candName, candCode, normAName, normACode)) return "TEAM_A";
+    if (matchesSide(candName, candCode, normBName, normBCode)) return "TEAM_B";
+    return null;
+  };
+
+  const winnerFromText = (raw, m) => {
+    const clean = String(raw || "").trim().toLowerCase();
+    if (clean.includes("tied") || clean.includes("tie!")) return "TIE";
+    const candidates = [
+      [String(m.teamA || "").trim().toLowerCase(), String(m.teamACode || "").trim().toLowerCase(), sideOf(m.teamA, m.teamACode)],
+      [String(m.teamB || "").trim().toLowerCase(), String(m.teamBCode || "").trim().toLowerCase(), sideOf(m.teamB, m.teamBCode)]
+    ];
+    for (const [nm, cd, side] of candidates) {
+      if (!side) continue;
+      if (nm && clean.startsWith(`${nm} won`)) return side;
+      if (cd && clean.startsWith(`${cd} won`)) return side;
+    }
+    return null;
+  };
+
+  const matching = (matches || []).filter((m) => {
+    if (formatFilter && formatFilter !== "ALL" && m.format !== formatFilter) return false;
+    const direct = matchesSide(m.teamA, m.teamACode, normAName, normACode) &&
+      matchesSide(m.teamB, m.teamBCode, normBName, normBCode);
+    const reversed = matchesSide(m.teamA, m.teamACode, normBName, normBCode) &&
+      matchesSide(m.teamB, m.teamBCode, normAName, normACode);
+    return direct || reversed;
+  });
+
+  const makeTeam = (name, code) => ({
+    name: String(name || code || "").trim(),
+    code: String(code || String(name || "").trim().slice(0, 3)).trim().toUpperCase(),
+    wins: 0, inningsBatted: 0, totalRuns: 0, totalLegalBalls: 0,
+    highestTotal: null, lowestFull: null, lowestFallback: null,
+    totalFours: 0, totalSixes: 0, totalWicketsTaken: 0
+  });
+
+  const a = makeTeam(teamA, teamACode);
+  const b = makeTeam(teamB, teamBCode);
+  let ties = 0;
+  let completedMeetings = 0;
+  let liveMeetings = 0;
+  const recentMeetings = [];
+
+  for (const m of matching) {
+    const snap = decodeSnapshot(m.snapshotJson);
+    const i1 = snap?.innings1 || {
+      bt: m.innings1Team || m.teamA, bc: m.teamACode,
+      r: Number(m.innings1Score || 0), w: Number(m.innings1Wickets || 0),
+      lb: Number(m.innings1Balls || 0), cmp: false, dec: false, bat: []
+    };
+    const i2 = snap?.innings2 || ((Number(m.innings2Balls || 0) > 0 || Number(m.innings2Score || 0) > 0) ? {
+      bt: m.innings2Team || m.teamB, blt: i1.bt, bc: m.teamBCode, blc: m.teamACode,
+      r: Number(m.innings2Score || 0), w: Number(m.innings2Wickets || 0),
+      lb: Number(m.innings2Balls || 0), cmp: false, dec: false, bat: []
+    } : null);
+    const maxW = maxWicketsFor(snap);
+    const totalOvers = Number(m.totalOvers || 0);
+
+    for (const inn of [i1, i2].filter(Boolean)) {
+      const hasActivity = (inn.lb || 0) > 0 || (inn.r || 0) > 0 || (inn.w || 0) > 0 || inn.cmp || inn.dec;
+      if (!hasActivity) continue;
+      const batSide = sideOf(inn.bt, inn.bc);
+      if (!batSide) continue;
+      const isFull = Boolean(inn.cmp || inn.dec || (inn.w || 0) >= maxW || (totalOvers > 0 && (inn.lb || 0) >= totalOvers * 6));
+      const fours = (inn.bat || []).reduce((acc, x) => acc + Number(x.f4 || 0), 0);
+      const sixes = (inn.bat || []).reduce((acc, x) => acc + Number(x.f6 || 0), 0);
+      const target = batSide === "TEAM_A" ? a : b;
+      const opp = batSide === "TEAM_A" ? b : a;
+      target.inningsBatted += 1;
+      target.totalRuns += Number(inn.r || 0);
+      target.totalLegalBalls += Number(inn.lb || 0);
+      target.highestTotal = target.highestTotal === null ? Number(inn.r || 0) : Math.max(target.highestTotal, Number(inn.r || 0));
+      if (isFull) {
+        target.lowestFull = target.lowestFull === null ? Number(inn.r || 0) : Math.min(target.lowestFull, Number(inn.r || 0));
+      } else {
+        target.lowestFallback = target.lowestFallback === null ? Number(inn.r || 0) : Math.min(target.lowestFallback, Number(inn.r || 0));
+      }
+      target.totalFours += fours;
+      target.totalSixes += sixes;
+      opp.totalWicketsTaken += Number(inn.w || 0);
+    }
+
+    let outcome = "LIVE";
+    if (m.status === "COMPLETED") {
+      completedMeetings += 1;
+      let resolved = winnerFromText(m.resultText, m);
+      if (!resolved) {
+        if (i2 && ((i2.lb || 0) > 0 || (i2.r || 0) > 0 || (i1.r || 0) > 0)) {
+          const s1 = sideOf(i1.bt, i1.bc);
+          const s2 = sideOf(i2.bt, i2.bc);
+          if ((i1.r || 0) > (i2.r || 0) && s1) resolved = s1;
+          else if ((i2.r || 0) > (i1.r || 0) && s2) resolved = s2;
+          else resolved = "TIE";
+        } else {
+          resolved = "TIE";
+        }
+      }
+      outcome = resolved;
+      if (resolved === "TEAM_A") a.wins += 1;
+      else if (resolved === "TEAM_B") b.wins += 1;
+      else if (resolved === "TIE") ties += 1;
+    } else {
+      liveMeetings += 1;
+    }
+
+    const scoreSummary = i2 && ((i2.lb || 0) > 0 || (i2.r || 0) > 0 || (i2.w || 0) > 0)
+      ? `${i1.bc || i1.bt} ${i1.r || 0}/${i1.w || 0}  vs  ${i2.bc || i2.bt} ${i2.r || 0}/${i2.w || 0}`
+      : `${i1.bc || i1.bt} ${i1.r || 0}/${i1.w || 0}  •  ${oversText(i1.lb || 0)} ov`;
+
+    recentMeetings.push({
+      matchId: m.id,
+      title: m.title,
+      formatLabel: m.format || "T20I",
+      venue: m.venue || "",
+      scoreSummary,
+      resultText: m.resultText || "",
+      outcome
+    });
+  }
+
+  const finalize = (s) => ({
+    name: s.name,
+    code: s.code,
+    wins: s.wins,
+    inningsBatted: s.inningsBatted,
+    totalRuns: s.totalRuns,
+    totalLegalBalls: s.totalLegalBalls,
+    averageScore: s.inningsBatted > 0 ? s.totalRuns / s.inningsBatted : null,
+    runRate: s.totalLegalBalls > 0 ? s.totalRuns / (s.totalLegalBalls / 6) : null,
+    highestTotal: s.highestTotal,
+    lowestTotal: s.lowestFull !== null ? s.lowestFull : s.lowestFallback,
+    totalFours: s.totalFours,
+    totalSixes: s.totalSixes,
+    totalWicketsTaken: s.totalWicketsTaken
+  });
+
+  return {
+    teamA: finalize(a),
+    teamB: finalize(b),
+    totalMeetings: matching.length,
+    completedMeetings,
+    liveMeetings,
+    ties,
+    recentMeetings: recentMeetings.slice(0, 5)
+  };
+}
+
 export function formatShareSummary(match) {
   const snap = decodeSnapshot(match.snapshotJson);
   if (!snap) return `${match.title}\n${match.resultText || ""}`;

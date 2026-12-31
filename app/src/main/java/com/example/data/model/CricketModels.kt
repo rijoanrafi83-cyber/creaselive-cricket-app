@@ -349,6 +349,48 @@ data class MvpPlayer(
     val summary: String
 )
 
+enum class HeadToHeadOutcome { TEAM_A, TEAM_B, TIE, LIVE }
+
+data class HeadToHeadTeamStats(
+    val name: String,
+    val code: String,
+    val wins: Int = 0,
+    val inningsBatted: Int = 0,
+    val totalRuns: Int = 0,
+    val totalLegalBalls: Int = 0,
+    val highestTotal: Int? = null,
+    val lowestTotal: Int? = null,
+    val totalFours: Int = 0,
+    val totalSixes: Int = 0,
+    val totalWicketsTaken: Int = 0
+) {
+    val averageScore: Double?
+        get() = if (inningsBatted > 0) totalRuns.toDouble() / inningsBatted.toDouble() else null
+
+    val runRate: Double?
+        get() = if (totalLegalBalls > 0) totalRuns.toDouble() / (totalLegalBalls.toDouble() / 6.0) else null
+}
+
+data class HeadToHeadMeeting(
+    val matchId: String,
+    val title: String,
+    val formatLabel: String,
+    val venue: String,
+    val scoreSummary: String,
+    val resultText: String,
+    val outcome: HeadToHeadOutcome
+)
+
+data class HeadToHeadStats(
+    val teamA: HeadToHeadTeamStats,
+    val teamB: HeadToHeadTeamStats,
+    val totalMeetings: Int,
+    val completedMeetings: Int,
+    val liveMeetings: Int,
+    val ties: Int,
+    val recentMeetings: List<HeadToHeadMeeting>
+)
+
 data class InningsState(
     val inningsNumber: Int,
     val battingTeam: String,

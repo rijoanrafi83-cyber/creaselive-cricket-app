@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Gavel
@@ -46,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,6 +74,7 @@ import com.example.data.model.MatchStatus
 import com.example.domain.CricketEngine
 import com.example.ui.components.ConfirmDeleteMatchDialog
 import com.example.ui.components.LivePulseBadge
+import com.example.ui.components.MatchPreviewDialog
 import com.example.ui.components.MatchSummaryShareDialog
 import com.example.ui.components.WinProbabilityBar
 import com.example.ui.localization.LocalAppStrings
@@ -108,6 +111,7 @@ fun MatchesScreen(
     var activeFilter by remember { mutableStateOf(MatchFilterOption.ALL) }
     var matchPendingDelete by remember { mutableStateOf<CricketMatch?>(null) }
     var matchPendingShare by remember { mutableStateOf<CricketMatch?>(null) }
+    var matchPendingPreview by remember { mutableStateOf<CricketMatch?>(null) }
 
     fun shareMatch(match: CricketMatch) {
         matchPendingShare = match
@@ -430,6 +434,7 @@ fun MatchesScreen(
                             match = match,
                             isSelected = match.id == selectedMatchId,
                             onClick = { onSelectMatch(match.id) },
+                            onPreview = { matchPendingPreview = match },
                             onShare = { shareMatch(match) },
                             onDelete = { matchPendingDelete = match }
                         )
@@ -459,6 +464,23 @@ fun MatchesScreen(
             onDismiss = { matchPendingShare = null }
         )
     }
+
+    matchPendingPreview?.let { previewing ->
+        MatchPreviewDialog(
+            match = previewing,
+            allMatches = allSuccessMatches,
+            onDismiss = { matchPendingPreview = null },
+            onOpenMatch = {
+                val id = previewing.id
+                matchPendingPreview = null
+                onSelectMatch(id)
+            },
+            onShare = {
+                matchPendingPreview = null
+                shareMatch(previewing)
+            }
+        )
+    }
 }
 
 @Composable
@@ -466,6 +488,7 @@ private fun MatchSummaryCard(
     match: CricketMatch,
     isSelected: Boolean,
     onClick: () -> Unit,
+    onPreview: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -644,18 +667,55 @@ private fun MatchSummaryCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.width(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = if (match.statusEnum == MatchStatus.COMPLETED) "View" else "Score",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Icon(
-                        Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onPreview)
+                            .testTag("preview_match_${match.id}")
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.BarChart,
+                                    contentDescription = "Head-to-head match preview",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "H2H",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = if (match.statusEnum == MatchStatus.COMPLETED) "View" else "Score",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Icon(
+                            Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }

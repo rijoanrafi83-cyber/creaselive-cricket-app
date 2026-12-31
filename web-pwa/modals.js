@@ -3,9 +3,12 @@ import {
   MATCH_FORMATS, MATCH_PRESETS, SHOT_ZONES, PLAYER_ROLES, BATTING_STYLES, BOWLING_STYLES, MCC_RULES
 } from "./i18n.js";
 import {
-  allowedWicketTypes, makeCode, normalizeSquad, oversText, formatShareSummary
+  allowedWicketTypes, makeCode, normalizeSquad, oversText, formatShareSummary,
+  activeInnings, runRate, extrasTotal, winProbabilityBatting, computeHeadToHead
 } from "./engine.js";
-import { el, svgIcon, renderMatchSummaryPoster, shareTextOrCopy } from "./charts.js";
+import {
+  el, svgIcon, livePulseBadge, winProbabilityBar, renderMatchSummaryPoster, shareTextOrCopy
+} from "./charts.js";
 
 const modalRoot = () => document.getElementById("modal-root");
 
@@ -1349,3 +1352,249 @@ export function openStreamUrlModal({ currentUrl, t, onSave }) {
     }})
   ]);
 }
+
+function h2hStatRow(label, left, right, leftWins = false, rightWins = false) {
+  return el("div", { className: "h2h-row" }, [
+    el("span", { className: leftWins ? "h2h-val win-a" : "h2h-val", text: String(left) }),
+    el("span", { className: "h2h-label", text: label }),
+    el("span", { className: rightWins ? "h2h-val win-b" : "h2h-val", style: { textAlign: "end" }, text: String(right) })
+  ]);
+}
+
+function h2hKpiCol(label, value, sub, toneClass = "") {
+  return el("div", { className: "h2h-kpi" }, [
+    el("span", { className: "tiny mono muted text-ellipsis", text: label }),
+    el("strong", { className: `h2h-kpi-val ${toneClass}`.trim(), text: String(value) }),
+    el("span", { className: "tiny muted", text: sub })
+  ]);
+}
+
+export function openMatchPreviewModal({ match, snap, allMatches, t, onOpenMatch, onShare }) {
+  const inn1 = snap?.innings1 || {
+    bt: match.innings1Team || match.teamA, blt: match.innings2Team || match.teamB,
+    bc: match.teamACode, blc: match.teamBCode,
+    r: Number(match.innings1Score || 0), w: Number(match.innings1Wickets || 0),
+    lb: Number(match.innings1Balls || 0), wd: 0, nb: 0, by: 0, lby: 0, pen: 0,
+    drsb: 0, drsw: 0, bat: []
+  };
+  const inn2 = snap?.innings2 || ((Number(match.innings2Balls || 0) > 0 || Number(match.innings2Score || 0) > 0) ? {
+    bt: match.innings2Team || match.teamB, blt: inn1.bt,
+    bc: match.teamBCode, blc: match.teamACode,
+    r: Number(match.innings2Score || 0), w: Number(match.innings2Wickets || 0),
+    lb: Number(match.innings2Balls || 0), wd: 0, nb: 0, by: 0, lby: 0, pen: 0,
+    drsb: 0, drsw: 0, bat: []
+  } : null);
+  const actInn = snap ? activeInnings(snap) : inn1;
+  const teamACode = (match.teamACode || makeCode(match.teamA, "TMA")).toUpperCase();
+  const teamBCode = (match.teamBCode || makeCode(match.teamB, "TMB")).toUpperCase();
+  let formatFilter = "ALL";
+
+  const tossLabel = match.tossDecision === "BOWL" ? "Bowl First" : "Bat First";
+  const overview = el("div", { className: "form-section" }, [
+    el("div", { className: "row-gap wrap" }, [
+      match.status === "LIVE"
+        ? livePulseBadge((t?.live || "LIVE").toUpperCase())
+        : el("span", { className: "tag tag-pill", text: String(match.status || "").replace(/_/g, " ") }),
+      el("span", { className: "tag tag-primary", text: match.format || "T20I" }),
+      snap?.superOver ? el("span", { className: "tag tag-tertiary", text: "SUPER OVER" }) : null
+    ]),
+    el("div", { className: "stack-0" }, [
+      el("strong", { className: "match-card-title", text: match.title }),
+      el("div", { className: "row-gap tiny muted min-w-0", style: { gap: "5px" } }, [
+        svgIcon("stadium", 13),
+        el("span", { text: `${match.venue || ""}${snap?.pitch ? ` • ${snap.pitch}` : ""}` })
+      ]),
+      (match.tossWinner || snap?.umpires)
+        ? el("div", { className: "row-gap tiny muted min-w-0", style: { gap: "5px", marginTop: "2px" } }, [
+          svgIcon("book", 13),
+          el("span", {
+            text: `${match.tossWinner ? `Toss: ${match.tossWinner} (${tossLabel})` : ""}${match.tossWinner && snap?.umpires ? " • " : ""}${snap?.umpires ? `Umpires: ${snap.umpires}` : ""}`
+          })
+        ])
+        : null
+    ]),
+    el("div", { className: "vs-grid" }, [
+      el("div", { className: "stack-0 min-w-0" }, [
+        el("span", { className: "vs-team-label text-ellipsis", text: inn1.bt }),
+        el("span", { className: "vs-score-num", style: { fontSize: "21px" }, text: `${inn1.r || 0}/${inn1.w || 0} (${oversText(inn1.lb || 0)})` })
+      ]),
+      el("span", { className: "vs-divider", text: "VS" }),
+      el("div", { className: "stack-0 min-w-0", style: { textAlign: "end" } }, [
+        el("span", { className: "vs-team-label text-ellipsis", text: inn2?.bt || inn1.blt }),
+        el("span", {
+          className: inn2 ? "vs-score-num" : "vs-score-num vs-yet",
+          style: { fontSize: inn2 ? "21px" : "16px" },
+          text: inn2 ? `${inn2.r || 0}/${inn2.w || 0} (${oversText(inn2.lb || 0)})` : "Yet to bat"
+        })
+      ])
+    ]),
+    (match.status === "LIVE" && (actInn.lb || 0) > 0)
+      ? winProbabilityBar(actInn.bc, actInn.blc, winProbabilityBatting(match, actInn, snap?.superOver), t?.winProb || "Win Prob")
+      : null,
+    match.resultText
+      ? el("div", { className: "tiny accent-text", style: { fontWeight: 700 }, text: match.resultText })
+      : null
+  ]);
+
+  let currentCard = null;
+  if ((inn1.lb || 0) > 0 || (inn1.r || 0) > 0) {
+    const lCode = (inn1.bc || makeCode(inn1.bt, "TMA")).toUpperCase();
+    const rCode = (inn2?.bc || inn1.blc || makeCode(inn2?.bt || inn1.blt, "TMB")).toUpperCase();
+    const f1 = (inn1.bat || []).reduce((acc, x) => acc + Number(x.f4 || 0), 0);
+    const s1 = (inn1.bat || []).reduce((acc, x) => acc + Number(x.f6 || 0), 0);
+    const f2 = (inn2?.bat || []).reduce((acc, x) => acc + Number(x.f4 || 0), 0);
+    const s2 = (inn2?.bat || []).reduce((acc, x) => acc + Number(x.f6 || 0), 0);
+    const rr1 = inn1.lb > 0 ? inn1.r / (inn1.lb / 6) : 0;
+    const rr2 = inn2 && inn2.lb > 0 ? inn2.r / (inn2.lb / 6) : 0;
+
+    currentCard = formSection("This Match", [
+      el("div", { className: "divider", style: { margin: "2px 0" } }),
+      h2hStatRow("Run Rate", runRate(inn1.r || 0, inn1.lb || 0), inn2 && inn2.lb > 0 ? runRate(inn2.r || 0, inn2.lb || 0) : "—", Boolean(inn2 && inn2.lb > 0 && rr1 > rr2), Boolean(inn2 && inn2.lb > 0 && rr2 > rr1)),
+      h2hStatRow("4s / 6s", `${f1} / ${s1}`, inn2 ? `${f2} / ${s2}` : "—", Boolean(inn2 && (f1 + s1) > (f2 + s2)), Boolean(inn2 && (f2 + s2) > (f1 + s1))),
+      h2hStatRow("Extras", String(extrasTotal(inn1)), inn2 ? String(extrasTotal(inn2)) : "—"),
+      h2hStatRow("DRS Left", String(inn1.drsb ?? 0), String(inn2 ? (inn2.drsb ?? 0) : (inn1.drsw ?? 0)))
+    ], el("span", { className: "tiny mono muted", text: `${lCode} vs ${rCode}` }));
+  }
+
+  const h2hWrap = el("div", { className: "form-section" });
+
+  const renderH2H = () => {
+    while (h2hWrap.firstChild) h2hWrap.removeChild(h2hWrap.firstChild);
+    const stats = computeHeadToHead(allMatches, match.teamA, teamACode, match.teamB, teamBCode, formatFilter);
+
+    h2hWrap.appendChild(el("div", { className: "form-section-head" }, [
+      el("div", { className: "row-gap", style: { gap: "6px" } }, [
+        el("span", { className: "accent-text", style: { display: "grid", placeItems: "center" } }, [svgIcon("stats", 16)]),
+        el("span", { className: "form-section-title", style: { color: "var(--text)" }, text: "Head-to-Head" })
+      ]),
+      el("span", { className: "tag tag-pill", text: `${stats.totalMeetings} played` })
+    ]));
+
+    h2hWrap.appendChild(el("div", { className: "chip-scroll" }, [
+      ["ALL", "All"], ["T20I", "T20I"], ["ODI", "ODI"], ["TEST", "Test"]
+    ].map(([k, lbl]) => el("button", {
+      type: "button",
+      className: formatFilter === k ? "chip chip-active" : "chip",
+      text: lbl,
+      onClick: () => { formatFilter = k; renderH2H(); }
+    }))));
+
+    if (stats.totalMeetings === 0) {
+      h2hWrap.appendChild(el("div", { className: "squad-empty stack-xs" }, [
+        el("strong", {
+          className: "small",
+          text: formatFilter === "ALL"
+            ? `No recorded meetings between ${teamACode} and ${teamBCode}`
+            : `No ${formatFilter} meetings between ${teamACode} and ${teamBCode}`
+        }),
+        el("span", { className: "tiny muted", text: "Completed matches you score will build their live head-to-head comparison." })
+      ]));
+      return;
+    }
+
+    h2hWrap.appendChild(el("div", { className: "h2h-kpis" }, [
+      h2hKpiCol(stats.teamA.code, stats.teamA.wins, stats.teamA.wins === 1 ? "win" : "wins", "win-a"),
+      h2hKpiCol("TIED", stats.ties, stats.liveMeetings > 0 ? `${stats.liveMeetings} live` : "draws/ties", ""),
+      h2hKpiCol(stats.teamB.code, stats.teamB.wins, stats.teamB.wins === 1 ? "win" : "wins", "win-b")
+    ]));
+
+    if (stats.completedMeetings > 0) {
+      const tot = stats.completedMeetings;
+      h2hWrap.appendChild(el("div", { className: "h2h-split" }, [
+        stats.teamA.wins > 0 ? el("div", { className: "h2h-seg-a", style: { flex: String(stats.teamA.wins / tot) } }) : null,
+        stats.ties > 0 ? el("div", { className: "h2h-seg-t", style: { flex: String(stats.ties / tot) } }) : null,
+        stats.teamB.wins > 0 ? el("div", { className: "h2h-seg-b", style: { flex: String(stats.teamB.wins / tot) } }) : null
+      ]));
+    } else {
+      h2hWrap.appendChild(el("p", {
+        className: "tiny muted",
+        style: { margin: 0, textAlign: "center" },
+        text: "First meeting currently in progress — win tally updates when completed."
+      }));
+    }
+
+    h2hWrap.appendChild(el("div", { className: "divider", style: { margin: "2px 0" } }));
+    const ta = stats.teamA;
+    const tb = stats.teamB;
+    h2hWrap.appendChild(el("div", { className: "stack-xs" }, [
+      h2hStatRow(
+        "Highest Total",
+        ta.highestTotal ?? "—",
+        tb.highestTotal ?? "—",
+        ta.highestTotal !== null && (tb.highestTotal === null || ta.highestTotal > tb.highestTotal),
+        tb.highestTotal !== null && (ta.highestTotal === null || tb.highestTotal > ta.highestTotal)
+      ),
+      h2hStatRow("Lowest Total", ta.lowestTotal ?? "—", tb.lowestTotal ?? "—"),
+      h2hStatRow(
+        "Avg Score",
+        ta.averageScore !== null ? ta.averageScore.toFixed(1) : "—",
+        tb.averageScore !== null ? tb.averageScore.toFixed(1) : "—",
+        ta.averageScore !== null && tb.averageScore !== null && ta.averageScore > tb.averageScore,
+        ta.averageScore !== null && tb.averageScore !== null && tb.averageScore > ta.averageScore
+      ),
+      h2hStatRow(
+        "Run Rate",
+        ta.runRate !== null ? ta.runRate.toFixed(2) : "—",
+        tb.runRate !== null ? tb.runRate.toFixed(2) : "—",
+        ta.runRate !== null && tb.runRate !== null && ta.runRate > tb.runRate,
+        ta.runRate !== null && tb.runRate !== null && tb.runRate > ta.runRate
+      ),
+      h2hStatRow(
+        "Fours / Sixes",
+        `${ta.totalFours} / ${ta.totalSixes}`,
+        `${tb.totalFours} / ${tb.totalSixes}`,
+        (ta.totalFours + ta.totalSixes) > (tb.totalFours + tb.totalSixes),
+        (tb.totalFours + tb.totalSixes) > (ta.totalFours + ta.totalSixes)
+      ),
+      h2hStatRow(
+        "Wickets Taken",
+        String(ta.totalWicketsTaken),
+        String(tb.totalWicketsTaken),
+        ta.totalWicketsTaken > tb.totalWicketsTaken,
+        tb.totalWicketsTaken > ta.totalWicketsTaken
+      )
+    ]));
+
+    if (stats.recentMeetings.length) {
+      h2hWrap.appendChild(el("div", { className: "divider", style: { margin: "2px 0" } }));
+      h2hWrap.appendChild(el("span", { className: "field-label", text: "Recent Meetings" }));
+      h2hWrap.appendChild(el("div", { className: "stack-xs" }, stats.recentMeetings.map((mt) => {
+        const badgeText = mt.outcome === "TEAM_A"
+          ? `${ta.code} WIN`
+          : mt.outcome === "TEAM_B"
+            ? `${tb.code} WIN`
+            : mt.outcome === "TIE" ? "TIE" : "LIVE";
+        const badgeCls = mt.outcome === "TEAM_A"
+          ? "tag tag-primary tag-pill"
+          : mt.outcome === "TEAM_B"
+            ? "tag tag-tertiary tag-pill"
+            : mt.outcome === "TIE" ? "tag tag-gold tag-pill" : "tag tag-pill";
+        return el("div", { className: "h2h-meeting" }, [
+          el("div", { className: "row-between", style: { gap: "8px" } }, [
+            el("div", { className: "row-gap min-w-0", style: { gap: "6px", flex: "1" } }, [
+              el("span", { className: "tag", text: mt.formatLabel }),
+              el("span", { className: "tiny muted text-ellipsis", text: mt.venue || mt.title })
+            ]),
+            el("span", { className: badgeCls, style: { flexShrink: 0 }, text: badgeText })
+          ]),
+          el("strong", { className: "small mono", text: mt.scoreSummary }),
+          mt.resultText ? el("span", { className: "tiny muted text-ellipsis", text: mt.resultText }) : null
+        ]);
+      })));
+    }
+  };
+  renderH2H();
+
+  const body = el("div", { className: "match-form" }, [overview, currentCard, h2hWrap]);
+  openModal("Match Preview", body, [
+    el("button", { type: "button", className: "btn btn-ghost", onClick: () => { closeModal(); onShare?.(); } }, [
+      svgIcon("share", 16),
+      el("span", { text: "Share" })
+    ]),
+    el("button", { type: "button", className: "btn btn-primary", style: { flex: "1" }, onClick: () => { closeModal(); onOpenMatch?.(); } }, [
+      svgIcon("play", 15),
+      el("span", { text: match.status === "COMPLETED" ? "View Scorecard" : "Open Live Score" })
+    ])
+  ], true);
+}
+

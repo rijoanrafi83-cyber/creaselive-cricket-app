@@ -31,7 +31,8 @@ import {
   openMatchSummaryShareModal, openNewMatchModal, openManageSquadsModal,
   openWicketModal, openExtrasModal, openShotZoneModal, openDrsModal,
   openBowlerModal, openReplaceBatterModal, openStart2ndInningsModal,
-  openSuperOverModal, openEditProfileModal, openLogStatModal, openStreamUrlModal
+  openSuperOverModal, openEditProfileModal, openLogStatModal, openStreamUrlModal,
+  openMatchPreviewModal
 } from "./modals.js";
 
 // Initialize Firebase
@@ -862,9 +863,34 @@ function renderMatchesList(container) {
         : null,
       el("div", { className: "match-card-footer" }, [
         el("span", { className: "tiny accent-text text-ellipsis", style: { fontWeight: 700, flex: "1" }, text: m.resultText || "" }),
-        el("span", { className: "row-gap tiny accent-text mono", style: { fontWeight: 700, gap: "3px", flexShrink: 0 } }, [
-          el("span", { text: m.status === "COMPLETED" ? "View" : "Score" }),
-          svgIcon("play", 14)
+        el("div", { className: "row-gap", style: { gap: "6px", flexShrink: 0 } }, [
+          el("button", {
+            type: "button",
+            className: "h2h-btn",
+            "aria-label": "Head-to-head match preview",
+            onClick: (e) => {
+              e.stopPropagation();
+              openMatchPreviewModal({
+                match: m,
+                snap,
+                allMatches: state.matches,
+                t: tr,
+                onOpenMatch: () => {
+                  state.activeMatchId = m.id;
+                  state.tab = m.status === "COMPLETED" ? "feed" : "score";
+                  state.scorecardInnings = m.currentInnings || 1;
+                  state.analyticsInnings = m.currentInnings || 1;
+                  subscribeBallsForActive();
+                  render();
+                },
+                onShare: () => openMatchSummaryShareModal({ match: m, snap, t: tr, showToast })
+              });
+            }
+          }, [svgIcon("stats", 13), el("span", { text: "H2H" })]),
+          el("span", { className: "row-gap tiny accent-text mono", style: { fontWeight: 700, gap: "3px", flexShrink: 0 } }, [
+            el("span", { text: m.status === "COMPLETED" ? "View" : "Score" }),
+            svgIcon("play", 14)
+          ])
         ])
       ])
     ]);

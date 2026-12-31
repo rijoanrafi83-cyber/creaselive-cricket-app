@@ -3,11 +3,16 @@ package com.example
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.LocalGuestRepository
+import com.example.data.model.BatterStat
 import com.example.data.model.CricketMatch
 import com.example.data.model.DeliveryInput
 import com.example.data.model.ExtraType
+import com.example.data.model.HeadToHeadOutcome
+import com.example.data.model.InningsState
 import com.example.data.model.MatchFormat
+import com.example.data.model.MatchSnapshot
 import com.example.data.model.MatchSnapshotCodec
+import com.example.data.model.MatchStatus
 import com.example.data.model.TossDecision
 import com.example.data.model.WicketType
 import com.example.domain.CricketEngine
@@ -487,4 +492,72 @@ class ExampleRobolectricTest {
             innings1Balls = res.updatedSnapshot.innings1.legalBalls.toLong(),
             snapshotJson = MatchSnapshotCodec.encode(res.updatedSnapshot)
         )
+
+    @Test
+    fun `computeHeadToHead aggregates wins ties averages highs lows and format filter`() {
+        fun makeMatch(
+            id: String,
+            format: MatchFormat,
+            status: MatchStatus,
+            teamA: String, codeA: String,
+            teamB: String, codeB: String,
+            i1Runs: Int, i1Wkts: Int, i1Balls: Int, i1F4: Int, i1F6: Int,
+            i2Runs: Int, i2Wkts: Int, i2Balls: Int, i2F4: Int, i2F6: Int,
+            resultText: String,
+            includeI2: Boolean = true
+        ): CricketMatch {
+            val i1 = InningsState(
+                inningsNumber = 1, battingTeam = teamA, bowlingTeam = teamB, battingCode = codeA, bowlingCode = codeB,
+                runs = i1Runs, wickets = i1Wkts, legalBalls = i1Balls,
+                batters = listOf(BatterStat("B1", runs = i1Runs, balls = i1Balls, fours = i1F4, sixes = i1F6)),
+                isCompleted = status == MatchStatus.COMPLETED
+            )
+            val i2 = if (includeI2) InningsState(
+                inningsNumber = 2, battingTeam = teamB, bowlingTeam = teamA, battingCode = codeB, bowlingCode = codeA,
+                runs = i2Runs, wickets = i2Wkts, legalBalls = i2Balls,
+                batters = listOf(BatterStat("B2", runs = i2Runs, balls = i2Balls, fours = i2F4, sixes = i2F6)),
+                isCompleted = status == MatchStatus.COMPLETED
+            ) else null
+            val snap = MatchSnapshot(innings1 = i1, innings2 = i2, activeInningsNumber = if (i2 != null) 2 else 1)
+            return CricketMatch(
+                id = id, title = "$codeA vs $codeB", format = format.name, venue = "MCG",
+                teamA = teamA, teamACode = codeA, teamB = teamB, teamBCode = codeB,
+                totalOvers = if (format == MatchFormat.ODI) 50L else 20L,
+                status = status.name, resultText = resultText,
+                snapshotJson = MatchSnapshotCodec.encode(snap, includeUndoHistory = false)
+            )
+        }
+
+        val matches = listOf(
+            makeMatch("m1", MatchFormat.T20I, MatchStatus.COMPLETED, "India", "IND", "Australia", "AUS", 180, 5, 120, 14, 6, 165, 8, 120, 10, 5, "India won by 15 runs"),
+            makeMatch("m2", MatchFormat.T20I, MatchStatus.COMPLETED, "Australia", "AUS", "India", "IND", 190, 4, 120, 16, 7, 170, 9, 120, 12, 4, "Australia won by 20 runs"),
+            makeMatch("m3", MatchFormat.ODI, MatchStatus.COMPLETED, "India", "IND", "Australia", "AUS", 250, 8, 300, 20, 3, 250, 10, 300, 18, 4, "Match Tied!"),
+            makeMatch("m4", MatchFormat.T20I, MatchStatus.LIVE, "India", "IND", "Australia", "AUS", 60, 2, 36, 5, 2, 0, 0, 0, 0, 0, "1st Innings", includeI2 = false),
+            makeMatch("m5", MatchFormat.T20I, MatchStatus.COMPLETED, "India", "IND", "West Indies", "WI", 200, 3, 120, 18, 9, 150, 10, 110, 10, 3, "India won by 50 runs")
+        )
+
+        val allH2H = CricketEngine.computeHeadToHead(matches, "India", "IND", "Australia", "AUS", null)
+        assertEquals(4, allH2H.totalMeetings)
+        assertEquals(3, allH2H.completedMeetings)
+        assertEquals(1, allH2H.liveMeetings)
+        assertEquals(1, allH2H.teamA.wins)
+        assertEquals(1, allH2H.teamB.wins)
+        assertEquals(1, allH2H.ties)
+        assertEquals(250, allH2H.teamA.highestTotal)
+        assertEquals(170, allH2H.teamA.lowestTotal)
+        assertEquals(165, allH2H.teamB.lowestTotal)
+        assertEquals(14 + 12 + 20 + 5, allH2H.teamA.totalFours)
+        assertEquals(6 + 4 + 3 + 2, allH2H.teamA.totalSixes)
+        assertEquals(HeadToHeadOutcome.TEAM_A, allH2H.recentMeetings.first().outcome)
+
+        val t20Only = CricketEngine.computeHeadToHead(matches, "India", "IND", "Australia", "AUS", MatchFormat.T20I)
+        assertEquals(3, t20Only.totalMeetings)
+        assertEquals(2, t20Only.completedMeetings)
+        assertEquals(0, t20Only.ties)
+
+        val empty = CricketEngine.computeHeadToHead(matches, "Pakistan", "PAK", "England", "ENG", null)
+        assertEquals(0, empty.totalMeetings)
+        assertNull(empty.teamA.highestTotal)
+        assertNull(empty.teamA.averageScore)
+    }
 }

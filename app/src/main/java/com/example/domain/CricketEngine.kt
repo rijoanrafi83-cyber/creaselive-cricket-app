@@ -8,6 +8,10 @@ import com.example.data.model.DeliveryInput
 import com.example.data.model.DrsOutcome
 import com.example.data.model.ExtraType
 import com.example.data.model.FallOfWicket
+import com.example.data.model.HeadToHeadMeeting
+import com.example.data.model.HeadToHeadOutcome
+import com.example.data.model.HeadToHeadStats
+import com.example.data.model.HeadToHeadTeamStats
 import com.example.data.model.InningsState
 import com.example.data.model.MatchFormat
 import com.example.data.model.MatchSnapshot
@@ -966,6 +970,212 @@ object CricketEngine {
             }
             .sortedByDescending { it.points }
             .take(5)
+    }
+
+    /**
+     * Computes real head-to-head statistics between two playing teams from saved matches.
+     * Matches teams case-insensitively by full name or short code in either home/away order.
+     */
+    fun computeHeadToHead(
+        matches: List<CricketMatch>,
+        teamA: String,
+        teamACode: String,
+        teamB: String,
+        teamBCode: String,
+        formatFilter: MatchFormat? = null
+    ): HeadToHeadStats {
+        val normAName = teamA.trim().lowercase(Locale.ROOT)
+        val normACode = teamACode.trim().lowercase(Locale.ROOT)
+        val normBName = teamB.trim().lowercase(Locale.ROOT)
+        val normBCode = teamBCode.trim().lowercase(Locale.ROOT)
+
+        fun matchesSide(candidateName: String, candidateCode: String, targetName: String, targetCode: String): Boolean {
+            val cName = candidateName.trim().lowercase(Locale.ROOT)
+            val cCode = candidateCode.trim().lowercase(Locale.ROOT)
+            if (targetName.isNotEmpty() && cName.isNotEmpty() && cName == targetName) return true
+            if (targetCode.isNotEmpty() && cCode.isNotEmpty() && cCode == targetCode) return true
+            if (targetCode.isNotEmpty() && cName.isNotEmpty() && cName == targetCode) return true
+            if (targetName.isNotEmpty() && cCode.isNotEmpty() && cCode == targetName) return true
+            return false
+        }
+
+        val matching = matches.filter { m ->
+            if (formatFilter != null && m.formatEnum != formatFilter) return@filter false
+            val direct = matchesSide(m.teamA, m.teamACode, normAName, normACode) &&
+                matchesSide(m.teamB, m.teamBCode, normBName, normBCode)
+            val reversed = matchesSide(m.teamA, m.teamACode, normBName, normBCode) &&
+                matchesSide(m.teamB, m.teamBCode, normAName, normACode)
+            direct || reversed
+        }
+
+        var winsA = 0
+        var winsB = 0
+        var ties = 0
+        var completedCount = 0
+        var liveCount = 0
+
+        var aInnings = 0
+        var aRuns = 0
+        var aBalls = 0
+        var aHigh: Int? = null
+        var aLow: Int? = null
+        var aLowFallback: Int? = null
+        var aFours = 0
+        var aSixes = 0
+        var aWktsTaken = 0
+
+        var bInnings = 0
+        var bRuns = 0
+        var bBalls = 0
+        var bHigh: Int? = null
+        var bLow: Int? = null
+        var bLowFallback: Int? = null
+        var bFours = 0
+        var bSixes = 0
+        var bWktsTaken = 0
+
+        val meetings = mutableListOf<HeadToHeadMeeting>()
+
+        fun sideOf(name: String, code: String): HeadToHeadOutcome? = when {
+            matchesSide(name, code, normAName, normACode) -> HeadToHeadOutcome.TEAM_A
+            matchesSide(name, code, normBName, normBCode) -> HeadToHeadOutcome.TEAM_B
+            else -> null
+        }
+
+        fun winnerFromText(raw: String, m: CricketMatch): HeadToHeadOutcome? {
+            val clean = raw.trim().lowercase(Locale.ROOT)
+            if (clean.contains("tied") || clean.contains("tie!")) return HeadToHeadOutcome.TIE
+            val candidates = listOf(
+                Triple(m.teamA.trim().lowercase(Locale.ROOT), m.teamACode.trim().lowercase(Locale.ROOT), sideOf(m.teamA, m.teamACode)),
+                Triple(m.teamB.trim().lowercase(Locale.ROOT), m.teamBCode.trim().lowercase(Locale.ROOT), sideOf(m.teamB, m.teamBCode))
+            )
+            for ((name, code, side) in candidates) {
+                if (side == null) continue
+                if (name.isNotEmpty() && clean.startsWith("$name won")) return side
+                if (code.isNotEmpty() && clean.startsWith("$code won")) return side
+            }
+            return null
+        }
+
+        matching.forEach { m ->
+            val snap = m.snapshot
+            val i1 = snap.innings1
+            val i2 = snap.innings2
+
+            listOfNotNull(i1, i2).forEach { inn ->
+                val hasActivity = inn.legalBalls > 0 || inn.runs > 0 || inn.wickets > 0 || inn.isCompleted || inn.isDeclared
+                if (!hasActivity) return@forEach
+                val batSide = sideOf(inn.battingTeam, inn.battingCode) ?: return@forEach
+                val isFullInnings = inn.isCompleted || inn.isDeclared || inn.wickets >= snap.maxWickets ||
+                    (m.totalOvers > 0 && inn.legalBalls >= m.totalOvers.toInt() * 6)
+                val fours = inn.batters.sumOf { it.fours }
+                val sixes = inn.batters.sumOf { it.sixes }
+
+                if (batSide == HeadToHeadOutcome.TEAM_A) {
+                    aInnings++
+                    aRuns += inn.runs
+                    aBalls += inn.legalBalls
+                    aHigh = maxOf(aHigh ?: inn.runs, inn.runs)
+                    if (isFullInnings) aLow = minOf(aLow ?: inn.runs, inn.runs)
+                    else aLowFallback = minOf(aLowFallback ?: inn.runs, inn.runs)
+                    aFours += fours
+                    aSixes += sixes
+                    bWktsTaken += inn.wickets
+                } else {
+                    bInnings++
+                    bRuns += inn.runs
+                    bBalls += inn.legalBalls
+                    bHigh = maxOf(bHigh ?: inn.runs, inn.runs)
+                    if (isFullInnings) bLow = minOf(bLow ?: inn.runs, inn.runs)
+                    else bLowFallback = minOf(bLowFallback ?: inn.runs, inn.runs)
+                    bFours += fours
+                    bSixes += sixes
+                    aWktsTaken += inn.wickets
+                }
+            }
+
+            val outcome = if (m.statusEnum == MatchStatus.COMPLETED) {
+                completedCount++
+                val byText = winnerFromText(m.resultText, m)
+                val resolved = byText ?: if (i2 != null && (i2.legalBalls > 0 || i2.runs > 0 || i1.runs > 0)) {
+                    val s1 = sideOf(i1.battingTeam, i1.battingCode)
+                    val s2 = sideOf(i2.battingTeam, i2.battingCode)
+                    when {
+                        i1.runs > i2.runs && s1 != null -> s1
+                        i2.runs > i1.runs && s2 != null -> s2
+                        else -> HeadToHeadOutcome.TIE
+                    }
+                } else {
+                    HeadToHeadOutcome.TIE
+                }
+                when (resolved) {
+                    HeadToHeadOutcome.TEAM_A -> winsA++
+                    HeadToHeadOutcome.TEAM_B -> winsB++
+                    HeadToHeadOutcome.TIE -> ties++
+                    HeadToHeadOutcome.LIVE -> Unit
+                }
+                resolved
+            } else {
+                liveCount++
+                HeadToHeadOutcome.LIVE
+            }
+
+            val scoreSummary = buildString {
+                append("${i1.battingCode.ifBlank { i1.battingTeam }} ${i1.runs}/${i1.wickets}")
+                if (i2 != null && (i2.legalBalls > 0 || i2.runs > 0 || i2.wickets > 0)) {
+                    append("  vs  ${i2.battingCode.ifBlank { i2.battingTeam }} ${i2.runs}/${i2.wickets}")
+                } else {
+                    append("  •  ${i1.oversText} ov")
+                }
+            }
+
+            meetings.add(
+                HeadToHeadMeeting(
+                    matchId = m.id,
+                    title = m.title,
+                    formatLabel = m.formatEnum.label,
+                    venue = m.venue,
+                    scoreSummary = scoreSummary,
+                    resultText = m.resultText,
+                    outcome = outcome
+                )
+            )
+        }
+
+        val sortedMeetings = meetings.take(5)
+        return HeadToHeadStats(
+            teamA = HeadToHeadTeamStats(
+                name = teamA.trim().ifBlank { teamACode.trim() },
+                code = teamACode.trim().ifBlank { teamA.trim().take(3).uppercase(Locale.ROOT) },
+                wins = winsA,
+                inningsBatted = aInnings,
+                totalRuns = aRuns,
+                totalLegalBalls = aBalls,
+                highestTotal = aHigh,
+                lowestTotal = aLow ?: aLowFallback,
+                totalFours = aFours,
+                totalSixes = aSixes,
+                totalWicketsTaken = aWktsTaken
+            ),
+            teamB = HeadToHeadTeamStats(
+                name = teamB.trim().ifBlank { teamBCode.trim() },
+                code = teamBCode.trim().ifBlank { teamB.trim().take(3).uppercase(Locale.ROOT) },
+                wins = winsB,
+                inningsBatted = bInnings,
+                totalRuns = bRuns,
+                totalLegalBalls = bBalls,
+                highestTotal = bHigh,
+                lowestTotal = bLow ?: bLowFallback,
+                totalFours = bFours,
+                totalSixes = bSixes,
+                totalWicketsTaken = bWktsTaken
+            ),
+            totalMeetings = matching.size,
+            completedMeetings = completedCount,
+            liveMeetings = liveCount,
+            ties = ties,
+            recentMeetings = sortedMeetings
+        )
     }
 
     fun formatShareSummary(match: CricketMatch): String {
