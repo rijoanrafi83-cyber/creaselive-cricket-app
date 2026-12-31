@@ -253,6 +253,9 @@ export function svgIcon(name, size = 18, opts = {}) {
     ],
     chevronRight: [
       ["path", { d: "M9.5 6.5l5.5 5.5-5.5 5.5" }]
+    ],
+    chevronDown: [
+      ["path", { d: "M6.5 9.5l5.5 5.5 5.5-5.5" }]
     ]
   };
 

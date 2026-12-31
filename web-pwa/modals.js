@@ -143,23 +143,55 @@ export function openMatchSummaryShareModal({ match, snap, t, showToast }) {
   });
 }
 
-// Reusable squad editor block (add single or comma-separated, inline rename, remove, clear)
-function buildSquadEditor(label, players, onChange) {
+// Reusable squad editor block (add single or comma-separated, numbered rows, inline rename, remove, conditional clear)
+function buildSquadEditor(label, players, onChange, { compactHeader = false } = {}) {
   let list = [...players];
   const wrap = el("div", { className: "squad-box" });
-  const input = el("input", { type: "text", className: "input", placeholder: "Add player(s), comma separated" });
+  const input = el("input", {
+    type: "text",
+    className: "input",
+    placeholder: "Name(s), comma separated"
+  });
+  const addBtn = el("button", {
+    type: "button",
+    className: "btn btn-tonal btn-sm squad-add-btn",
+    onClick: () => addFn()
+  }, [svgIcon("plus", 16), el("span", { text: "Add" })]);
   const listEl = el("div", { className: "squad-list" });
-  const countEl = el("span", { className: "tiny muted" });
+  const titleEl = el("strong", { className: "small", text: label });
+  const countEl = el("span", { className: "tiny muted mono" });
+  const clearBtn = el("button", {
+    type: "button",
+    className: "link-btn tiny danger-text",
+    text: "Clear",
+    onClick: () => {
+      list = [];
+      onChange([]);
+      render();
+    }
+  });
 
   const render = () => {
-    countEl.textContent = `${list.length} players`;
+    countEl.textContent = `${list.length} ${list.length === 1 ? "player" : "players"}`;
+    clearBtn.classList.toggle("hidden", list.length === 0);
     while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+
+    if (!list.length) {
+      listEl.appendChild(el("div", {
+        className: "squad-empty muted tiny",
+        text: "No players added yet. Type names separated by commas."
+      }));
+      return;
+    }
+
     list.forEach((p, idx) => {
       const row = el("div", { className: "squad-item" });
+      const num = el("span", { className: "squad-num mono tiny", text: `${idx + 1}.` });
       const nameInput = el("input", {
         type: "text",
         className: "input squad-name-input",
         value: p,
+        "aria-label": `${label} player ${idx + 1}`,
         onInput: () => {
           const nv = nameInput.value.trim();
           if (nv) {
@@ -170,14 +202,17 @@ function buildSquadEditor(label, players, onChange) {
       });
       const del = el("button", {
         type: "button",
-        className: "icon-btn danger-text",
+        className: "icon-btn danger-text squad-del-btn",
         "aria-label": `Remove ${p}`,
         onClick: () => {
           list.splice(idx, 1);
-          onChange(normalizeSquad(list));
+          const next = normalizeSquad(list);
+          list = next;
+          onChange(next);
           render();
         }
       }, [svgIcon("close", 16)]);
+      row.appendChild(num);
       row.appendChild(nameInput);
       row.appendChild(del);
       listEl.appendChild(row);
@@ -187,7 +222,7 @@ function buildSquadEditor(label, players, onChange) {
   const addFn = () => {
     const raw = input.value.trim();
     if (!raw) return;
-    const parts = raw.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
+    const parts = raw.split(/[,;\n،]+/).map((s) => s.trim()).filter(Boolean);
     list = normalizeSquad([...list, ...parts]);
     input.value = "";
     onChange([...list]);
@@ -197,28 +232,40 @@ function buildSquadEditor(label, players, onChange) {
     if (e.key === "Enter") { e.preventDefault(); addFn(); }
   });
 
-  wrap.appendChild(el("div", { className: "row-between" }, [
-    el("strong", { text: label }),
-    el("div", { className: "row-gap" }, [
+  if (!compactHeader) {
+    wrap.appendChild(el("div", { className: "row-between" }, [
+      el("div", { className: "row-gap", style: { minWidth: 0 } }, [
+        svgIcon("users", 16),
+        titleEl
+      ]),
+      el("div", { className: "row-gap" }, [countEl, clearBtn])
+    ]));
+  } else {
+    wrap.appendChild(el("div", { className: "row-between" }, [
       countEl,
-      el("button", {
-        type: "button",
-        className: "link-btn tiny danger-text",
-        text: "Clear",
-        onClick: () => { list = []; onChange([]); render(); }
-      })
-    ])
-  ]));
-  wrap.appendChild(el("div", { className: "row-gap" }, [
-    input,
-    el("button", { type: "button", className: "btn btn-ghost btn-sm", text: "Add", onClick: addFn })
-  ]));
+      clearBtn
+    ]));
+  }
+  wrap.appendChild(el("div", { className: "squad-add-row" }, [input, addBtn]));
   wrap.appendChild(listEl);
   render();
   return {
     node: wrap,
-    setList: (next) => { list = [...next]; render(); }
+    setList: (next) => { list = [...next]; render(); },
+    setLabel: (nextLabel) => { titleEl.textContent = nextLabel; }
   };
+}
+
+function formSection(title, children, trailing = null) {
+  const header = trailing
+    ? el("div", { className: "row-between form-section-head" }, [
+        el("span", { className: "form-section-title", text: title }),
+        trailing
+      ])
+    : el("div", { className: "form-section-head" }, [
+        el("span", { className: "form-section-title", text: title })
+      ]);
+  return el("section", { className: "form-section" }, [header, ...children]);
 }
 
 export function openNewMatchModal({ t, onCreate }) {
@@ -227,34 +274,90 @@ export function openNewMatchModal({ t, onCreate }) {
   let tossDecision = "BAT";
   let sqA = [];
   let sqB = [];
-
   let selectedPreset = "";
+  let showSquads = false;
+  let activeSquadTab = "A";
 
   const titleIn = el("input", { className: "input", placeholder: "e.g. Weekend Cup Final" });
   const venueIn = el("input", { className: "input", placeholder: "e.g. Shere Bangla Stadium" });
-  const pitchIn = el("input", { className: "input", placeholder: "Optional pitch condition" });
-  const umpiresIn = el("input", { className: "input", placeholder: "Optional umpire names" });
-  const streamIn = el("input", { className: "input", type: "url", placeholder: "Optional https:// stream (.m3u8 / .mp4)" });
+  const pitchIn = el("input", { className: "input", placeholder: "e.g. Balanced Night Track" });
+  const umpiresIn = el("input", { className: "input", placeholder: "e.g. A. Rashid, M. Ali" });
+  const streamIn = el("input", { className: "input", type: "url", placeholder: "https://example.com/live.m3u8" });
+
   const teamAIn = el("input", { className: "input", placeholder: "Team A name" });
+  const teamACodeIn = el("input", { className: "input code-input", placeholder: "BAN", maxLength: 5 });
   const teamBIn = el("input", { className: "input", placeholder: "Team B name" });
-  const oversIn = el("input", { className: "input", type: "number", value: "20", min: "0", max: "200" });
-  const maxBwlIn = el("input", { className: "input", type: "number", value: "4", min: "0", max: "100" });
-  const drsIn = el("input", { className: "input", type: "number", value: "2", min: "0", max: "10" });
+  const teamBCodeIn = el("input", { className: "input code-input", placeholder: "IND", maxLength: 5 });
+
+  const oversIn = el("input", { className: "input mono", type: "number", value: "20", min: "0", max: "200" });
+  const maxBwlIn = el("input", { className: "input mono", type: "number", value: "4", min: "0", max: "100" });
+  const drsIn = el("input", { className: "input mono drs-input", type: "number", value: "2", min: "0", max: "10" });
+
   const opener1In = el("input", { className: "input", placeholder: "Striker name" });
   const opener2In = el("input", { className: "input", placeholder: "Non-striker name" });
   const bowlerIn = el("input", { className: "input", placeholder: "Opening bowler name" });
 
-  const sqAEd = buildSquadEditor("Team A Squad (optional)", sqA, (l) => { sqA = l; });
-  const sqBEd = buildSquadEditor("Team B Squad (optional)", sqB, (l) => { sqB = l; });
-  const formatDesc = el("div", { className: "tiny muted" });
-  const errEl = el("div", { className: "err-text small" });
+  const errEl = el("div", { className: "alert-strip danger hidden", role: "alert" });
+  const formatDesc = el("div", { className: "tiny form-hint" });
   const presetsWrap = el("div", { className: "chip-scroll" });
+  const clearPresetBtn = el("button", {
+    type: "button",
+    className: "link-btn tiny form-clear-btn hidden",
+    text: "Clear",
+    onClick: () => clearFormToBlank()
+  });
   const fmtWrap = el("div");
-  const tossWrap = el("div");
+  const oversGridWrap = el("div", { className: "grid-2" }, [
+    field("Overs (0 = Unl.)", oversIn),
+    field("Max / Bowler", maxBwlIn)
+  ]);
+  const tossWinnerWrap = el("div", { className: "seg-2" });
+  const tossDecisionWrap = el("div", { className: "seg-2" });
+  const tossSummary = el("div", { className: "tiny form-summary" });
+
+  const squadCountSub = el("span", { className: "tiny muted mono" });
+  const squadChevron = el("span", { className: "accordion-chevron" }, [svgIcon("chevronDown", 18)]);
+  const squadPanel = el("div", { className: "squad-accordion-body hidden" });
+  const squadTabsWrap = el("div", { className: "seg-2" });
+  const squadEditorSlot = el("div");
+
+  const openerHint = el("span", { className: "tiny muted" });
+  const openerChipsWrap = el("div", { className: "chip-scroll hidden" });
+  const bowlerHint = el("span", { className: "tiny muted" });
+  const bowlerChipsWrap = el("div", { className: "chip-scroll hidden" });
+
+  const teamALabel = () => teamAIn.value.trim() || "Team A";
+  const teamBLabel = () => teamBIn.value.trim() || "Team B";
+  const teamACodeLabel = () => teamACodeIn.value.trim().toUpperCase() || teamALabel();
+  const teamBCodeLabel = () => teamBCodeIn.value.trim().toUpperCase() || teamBLabel();
+  const batFirstIsA = () => (tossSide === "A" && tossDecision === "BAT") || (tossSide === "B" && tossDecision === "BOWL");
+
+  const showError = (msg) => {
+    errEl.textContent = msg;
+    errEl.classList.remove("hidden");
+    errEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
+  const clearError = () => {
+    errEl.textContent = "";
+    errEl.classList.add("hidden");
+  };
+
+  const sqAEd = buildSquadEditor("Team A", sqA, (l) => {
+    sqA = l;
+    renderSquadMeta();
+    renderOpeningChips();
+  }, { compactHeader: true });
+
+  const sqBEd = buildSquadEditor("Team B", sqB, (l) => {
+    sqB = l;
+    renderSquadMeta();
+    renderOpeningChips();
+  }, { compactHeader: true });
 
   const renderFormat = () => {
     const meta = MATCH_FORMATS.find((f) => f.id === format);
     formatDesc.textContent = meta?.desc || "";
+    oversGridWrap.classList.toggle("hidden", format === "TEST");
     while (fmtWrap.firstChild) fmtWrap.removeChild(fmtWrap.firstChild);
     fmtWrap.appendChild(chipRow(MATCH_FORMATS, format, (k) => {
       format = k;
@@ -262,71 +365,143 @@ export function openNewMatchModal({ t, onCreate }) {
       oversIn.value = String(m.defaultOvers);
       maxBwlIn.value = String(m.defaultMaxPerBowler);
       drsIn.value = String(m.defaultDrs);
+      const cA = teamACodeIn.value.trim().toUpperCase();
+      const cB = teamBCodeIn.value.trim().toUpperCase();
+      if (cA && cB && (selectedPreset || /vs.*•/.test(titleIn.value))) {
+        titleIn.value = `${cA} vs ${cB} • ${m.label}`;
+      }
       renderFormat();
     }, (x) => x.label, (x) => x.id));
   };
 
   const renderToss = () => {
-    while (tossWrap.firstChild) tossWrap.removeChild(tossWrap.firstChild);
-    const aLabel = teamAIn.value.trim() || "Team A";
-    const bLabel = teamBIn.value.trim() || "Team B";
-    tossWrap.appendChild(el("div", { className: "row-gap wrap" }, [
-      el("button", { type: "button", className: tossSide === "A" ? "chip chip-active" : "chip", text: `${aLabel} won`, onClick: () => { tossSide = "A"; renderToss(); } }),
-      el("button", { type: "button", className: tossSide === "B" ? "chip chip-active" : "chip", text: `${bLabel} won`, onClick: () => { tossSide = "B"; renderToss(); } }),
-      el("button", { type: "button", className: tossDecision === "BAT" ? "chip chip-active" : "chip", text: "BAT first", onClick: () => { tossDecision = "BAT"; renderToss(); } }),
-      el("button", { type: "button", className: tossDecision === "BOWL" ? "chip chip-active" : "chip", text: "BOWL first", onClick: () => { tossDecision = "BOWL"; renderToss(); } })
-    ]));
+    const aShort = teamACodeLabel();
+    const bShort = teamBCodeLabel();
+    while (tossWinnerWrap.firstChild) tossWinnerWrap.removeChild(tossWinnerWrap.firstChild);
+    tossWinnerWrap.appendChild(el("button", {
+      type: "button",
+      className: tossSide === "A" ? "seg-opt active" : "seg-opt",
+      text: `${aShort} won`,
+      onClick: () => { tossSide = "A"; renderToss(); renderOpeningChips(); }
+    }));
+    tossWinnerWrap.appendChild(el("button", {
+      type: "button",
+      className: tossSide === "B" ? "seg-opt active" : "seg-opt",
+      text: `${bShort} won`,
+      onClick: () => { tossSide = "B"; renderToss(); renderOpeningChips(); }
+    }));
+
+    while (tossDecisionWrap.firstChild) tossDecisionWrap.removeChild(tossDecisionWrap.firstChild);
+    tossDecisionWrap.appendChild(el("button", {
+      type: "button",
+      className: tossDecision === "BAT" ? "seg-opt active" : "seg-opt",
+      text: "Bat First",
+      onClick: () => { tossDecision = "BAT"; renderToss(); renderOpeningChips(); }
+    }));
+    tossDecisionWrap.appendChild(el("button", {
+      type: "button",
+      className: tossDecision === "BOWL" ? "seg-opt active" : "seg-opt",
+      text: "Bowl First",
+      onClick: () => { tossDecision = "BOWL"; renderToss(); renderOpeningChips(); }
+    }));
+
+    const batTeam = batFirstIsA() ? aShort : bShort;
+    const bowlTeam = batFirstIsA() ? bShort : aShort;
+    tossSummary.textContent = `${batTeam} batting first • ${bowlTeam} bowling first`;
+    renderSquadMeta();
   };
 
-  const clearFormToBlank = () => {
-    selectedPreset = "";
-    format = "T20I";
-    tossSide = "A";
-    tossDecision = "BAT";
-    teamAIn.value = "";
-    teamBIn.value = "";
-    titleIn.value = "";
-    venueIn.value = "";
-    pitchIn.value = "";
-    umpiresIn.value = "";
-    streamIn.value = "";
-    opener1In.value = "";
-    opener2In.value = "";
-    bowlerIn.value = "";
-    oversIn.value = "20";
-    maxBwlIn.value = "4";
-    drsIn.value = "2";
-    sqA = [];
-    sqB = [];
-    sqAEd.setList(sqA);
-    sqBEd.setList(sqB);
-    errEl.textContent = "";
-    renderPresets();
-    renderFormat();
-    renderToss();
+  const renderSquadMeta = () => {
+    const aShort = teamACodeIn.value.trim().toUpperCase() || "A";
+    const bShort = teamBCodeIn.value.trim().toUpperCase() || "B";
+    squadCountSub.textContent = `${aShort}: ${sqA.length} • ${bShort}: ${sqB.length}`;
+    squadPanel.classList.toggle("hidden", !showSquads);
+    squadChevron.classList.toggle("open", showSquads);
+
+    while (squadTabsWrap.firstChild) squadTabsWrap.removeChild(squadTabsWrap.firstChild);
+    squadTabsWrap.appendChild(el("button", {
+      type: "button",
+      className: activeSquadTab === "A" ? "seg-opt active" : "seg-opt",
+      text: `${teamACodeIn.value.trim().toUpperCase() || "Team A"} (${sqA.length})`,
+      onClick: () => { activeSquadTab = "A"; renderSquadMeta(); }
+    }));
+    squadTabsWrap.appendChild(el("button", {
+      type: "button",
+      className: activeSquadTab === "B" ? "seg-opt active" : "seg-opt",
+      text: `${teamBCodeIn.value.trim().toUpperCase() || "Team B"} (${sqB.length})`,
+      onClick: () => { activeSquadTab = "B"; renderSquadMeta(); }
+    }));
+
+    while (squadEditorSlot.firstChild) squadEditorSlot.removeChild(squadEditorSlot.firstChild);
+    squadEditorSlot.appendChild(activeSquadTab === "A" ? sqAEd.node : sqBEd.node);
+  };
+
+  const renderOpeningChips = () => {
+    const aBats = batFirstIsA();
+    const batTeamName = aBats ? teamACodeLabel() : teamBCodeLabel();
+    const bowlTeamName = aBats ? teamBCodeLabel() : teamACodeLabel();
+    const batSquad = aBats ? sqA : sqB;
+    const bowlSquad = aBats ? sqB : sqA;
+
+    openerHint.textContent = `Batting first: ${batTeamName}`;
+    bowlerHint.textContent = `Bowling first: ${bowlTeamName}`;
+
+    const o1Val = opener1In.value.trim();
+    const o2Val = opener2In.value.trim();
+    const bwVal = bowlerIn.value.trim();
+
+    while (openerChipsWrap.firstChild) openerChipsWrap.removeChild(openerChipsWrap.firstChild);
+    openerChipsWrap.classList.toggle("hidden", batSquad.length === 0);
+    batSquad.forEach((p) => {
+      const picked = (o1Val && o1Val === p) || (o2Val && o2Val === p);
+      openerChipsWrap.appendChild(el("button", {
+        type: "button",
+        className: picked ? "chip chip-active" : "chip",
+        text: p,
+        onClick: () => {
+          const cur1 = opener1In.value.trim();
+          const cur2 = opener2In.value.trim();
+          if (cur1 === p) opener1In.value = "";
+          else if (cur2 === p) opener2In.value = "";
+          else if (!cur1) opener1In.value = p;
+          else if (!cur2) opener2In.value = p;
+          else opener1In.value = p;
+          renderOpeningChips();
+        }
+      }));
+    });
+
+    while (bowlerChipsWrap.firstChild) bowlerChipsWrap.removeChild(bowlerChipsWrap.firstChild);
+    bowlerChipsWrap.classList.toggle("hidden", bowlSquad.length === 0);
+    [...bowlSquad].reverse().forEach((bw) => {
+      bowlerChipsWrap.appendChild(el("button", {
+        type: "button",
+        className: bwVal === bw ? "chip chip-active" : "chip",
+        text: bw,
+        onClick: () => {
+          bowlerIn.value = bw;
+          renderOpeningChips();
+        }
+      }));
+    });
   };
 
   const renderPresets = () => {
+    clearPresetBtn.classList.toggle("hidden", !selectedPreset);
     while (presetsWrap.firstChild) presetsWrap.removeChild(presetsWrap.firstChild);
-    if (selectedPreset) {
-      presetsWrap.appendChild(el("button", {
-        type: "button",
-        className: "chip chip-warn",
-        text: "Clear",
-        onClick: clearFormToBlank
-      }));
-    }
     MATCH_PRESETS.forEach((p) => {
       presetsWrap.appendChild(el("button", {
         type: "button",
-        className: selectedPreset === p.label ? "chip chip-active" : "chip chip-accent",
+        className: selectedPreset === p.label ? "chip chip-active" : "chip",
         text: p.label,
         onClick: () => {
           selectedPreset = p.label;
           format = p.format;
           const m = MATCH_FORMATS.find((x) => x.id === p.format);
           teamAIn.value = p.teamA;
+          teamACodeIn.value = p.teamACode || makeCode(p.teamA, "TMA");
           teamBIn.value = p.teamB;
+          teamBCodeIn.value = p.teamBCode || makeCode(p.teamB, "TMB");
           venueIn.value = p.venue;
           pitchIn.value = p.pitch;
           oversIn.value = String(m.defaultOvers);
@@ -342,54 +517,158 @@ export function openNewMatchModal({ t, onCreate }) {
           bowlerIn.value = p.sqB[7] || p.sqB[6] || p.sqB[0] || "";
           tossSide = "A";
           tossDecision = "BAT";
-          errEl.textContent = "";
+          clearError();
           renderPresets();
           renderFormat();
           renderToss();
+          renderOpeningChips();
         }
       }));
     });
   };
 
-  teamAIn.addEventListener("input", renderToss);
-  teamBIn.addEventListener("input", renderToss);
+  const clearFormToBlank = () => {
+    selectedPreset = "";
+    format = "T20I";
+    tossSide = "A";
+    tossDecision = "BAT";
+    teamAIn.value = "";
+    teamACodeIn.value = "";
+    teamBIn.value = "";
+    teamBCodeIn.value = "";
+    titleIn.value = "";
+    venueIn.value = "";
+    pitchIn.value = "";
+    umpiresIn.value = "";
+    streamIn.value = "";
+    opener1In.value = "";
+    opener2In.value = "";
+    bowlerIn.value = "";
+    oversIn.value = "20";
+    maxBwlIn.value = "4";
+    drsIn.value = "2";
+    sqA = [];
+    sqB = [];
+    showSquads = false;
+    activeSquadTab = "A";
+    sqAEd.setList(sqA);
+    sqBEd.setList(sqB);
+    clearError();
+    renderPresets();
+    renderFormat();
+    renderToss();
+    renderOpeningChips();
+  };
+
+  teamAIn.addEventListener("input", () => { renderToss(); renderOpeningChips(); clearError(); });
+  teamBIn.addEventListener("input", () => { renderToss(); renderOpeningChips(); clearError(); });
+  teamACodeIn.addEventListener("input", () => {
+    teamACodeIn.value = teamACodeIn.value.toUpperCase().slice(0, 5);
+    renderToss();
+    renderOpeningChips();
+  });
+  teamBCodeIn.addEventListener("input", () => {
+    teamBCodeIn.value = teamBCodeIn.value.toUpperCase().slice(0, 5);
+    renderToss();
+    renderOpeningChips();
+  });
+  opener1In.addEventListener("input", renderOpeningChips);
+  opener2In.addEventListener("input", renderOpeningChips);
+  bowlerIn.addEventListener("input", renderOpeningChips);
 
   renderPresets();
   renderFormat();
   renderToss();
+  renderOpeningChips();
 
-  const body = el("div", { className: "stack-sm" }, [
-    el("div", { className: "field-label", text: "Quick International Presets (optional)" }),
-    presetsWrap,
-    el("div", { className: "field-label", text: "Format" }),
-    fmtWrap,
-    formatDesc,
-    el("div", { className: "grid-2" }, [
-      field("Team A", teamAIn),
-      field("Team B", teamBIn)
+  squadPanel.appendChild(el("p", {
+    className: "tiny muted",
+    style: { margin: "0" },
+    text: "Add players now or update later from Manage Squads."
+  }));
+  squadPanel.appendChild(squadTabsWrap);
+  squadPanel.appendChild(squadEditorSlot);
+
+  const squadAccordion = el("section", { className: "squad-accordion" }, [
+    el("button", {
+      type: "button",
+      className: "squad-accordion-btn",
+      onClick: () => { showSquads = !showSquads; renderSquadMeta(); }
+    }, [
+      el("div", { className: "row-gap", style: { minWidth: 0 } }, [
+        el("span", { className: "squad-acc-icon" }, [svgIcon("users", 18)]),
+        el("div", { className: "stack-0", style: { textAlign: "start" } }, [
+          el("strong", { className: "small", text: "Team Squads (Optional)" }),
+          squadCountSub
+        ])
+      ]),
+      squadChevron
     ]),
-    field("Match Title (optional)", titleIn),
-    el("div", { className: "grid-2" }, [
-      field("Venue", venueIn),
-      field("Pitch Report", pitchIn)
+    squadPanel
+  ]);
+
+  const body = el("div", { className: "match-form" }, [
+    formSection("Quick Presets (Optional)", [presetsWrap], clearPresetBtn),
+    formSection("Match Format", [fmtWrap, formatDesc]),
+    formSection("Teams", [
+      el("div", { className: "team-code-row" }, [
+        field("Team A Name", teamAIn),
+        field("Code", teamACodeIn)
+      ]),
+      el("div", { className: "team-code-row" }, [
+        field("Team B Name", teamBIn),
+        field("Code", teamBCodeIn)
+      ])
     ]),
-    el("div", { className: "grid-3" }, [
-      field("Overs (0=Unl.)", oversIn),
-      field("Max/Bowler", maxBwlIn),
-      field("DRS/Team", drsIn)
+    formSection("Rules & Toss", [
+      oversGridWrap,
+      el("div", { className: "drs-row" }, [
+        el("div", { className: "stack-0" }, [
+          el("span", { className: "field-label", text: "DRS Reviews / Team" }),
+          el("span", { className: "tiny muted", text: "Umpire decision reviews per innings" })
+        ]),
+        drsIn
+      ]),
+      el("div", { className: "form-subdivider" }),
+      el("div", { className: "stack-xs" }, [
+        el("span", { className: "field-label", text: "Toss Winner" }),
+        tossWinnerWrap
+      ]),
+      el("div", { className: "stack-xs" }, [
+        el("span", { className: "field-label", text: "Decision" }),
+        tossDecisionWrap
+      ]),
+      tossSummary
     ]),
-    el("div", { className: "field-label", text: "Toss" }),
-    tossWrap,
-    el("div", { className: "grid-3" }, [
-      field("Opener 1", opener1In),
-      field("Opener 2", opener2In),
-      field("Opening Bowler", bowlerIn)
+    formSection("Match Details (Optional)", [
+      field("Match Title", titleIn),
+      field("Venue / Stadium", venueIn),
+      field("Pitch Condition", pitchIn),
+      field("Umpires", umpiresIn)
     ]),
-    sqAEd.node,
-    sqBEd.node,
-    el("div", { className: "grid-2" }, [
-      field("Umpires (optional)", umpiresIn),
-      field("Live Stream URL (https)", streamIn)
+    squadAccordion,
+    formSection("Opening Players", [
+      el("div", { className: "stack-xs" }, [
+        el("div", { className: "row-between" }, [
+          el("span", { className: "field-label", text: "Opening Batters" }),
+          openerHint
+        ]),
+        openerChipsWrap,
+        field("Opener 1 (Striker)", opener1In),
+        field("Opener 2 (Non-Striker)", opener2In)
+      ]),
+      el("div", { className: "form-subdivider" }),
+      el("div", { className: "stack-xs" }, [
+        el("div", { className: "row-between" }, [
+          el("span", { className: "field-label", text: "Opening Bowler" }),
+          bowlerHint
+        ]),
+        bowlerChipsWrap,
+        field("Bowler Name", bowlerIn)
+      ])
+    ]),
+    formSection("Live Stream (Optional)", [
+      field("HTTPS Stream URL (.m3u8 / .mp4)", streamIn)
     ]),
     errEl
   ]);
@@ -402,38 +681,54 @@ export function openNewMatchModal({ t, onCreate }) {
       el("button", { type: "button", className: "btn btn-primary", text: t.startMatch, onClick: () => {
         const teamA = teamAIn.value.trim();
         const teamB = teamBIn.value.trim();
-        if (!teamA || !teamB) { errEl.textContent = "Enter both team names."; return; }
-        if (teamA.toLowerCase() === teamB.toLowerCase()) { errEl.textContent = "Team names must be different."; return; }
+        if (!teamA || !teamB) {
+          showError("Enter both Team A and Team B names.");
+          (!teamA ? teamAIn : teamBIn).focus();
+          return;
+        }
+        if (teamA.toLowerCase() === teamB.toLowerCase()) {
+          showError("Team A and Team B must be different.");
+          teamBIn.focus();
+          return;
+        }
         const o1 = opener1In.value.trim();
         const o2 = opener2In.value.trim();
-        if (o1 && o2 && o1.toLowerCase() === o2.toLowerCase()) { errEl.textContent = "Opener 1 and Opener 2 must be different players."; return; }
+        if (o1 && o2 && o1.toLowerCase() === o2.toLowerCase()) {
+          showError("Opener 1 and Opener 2 must be different players.");
+          opener2In.focus();
+          return;
+        }
         const sUrl = streamIn.value.trim();
         if (sUrl) {
           try {
             const parsed = new URL(sUrl);
             if (parsed.protocol !== "https:" || !parsed.hostname) throw new Error();
           } catch (_) {
-            errEl.textContent = "Enter a valid https:// stream URL.";
+            showError("Enter a valid https:// stream URL.");
+            streamIn.focus();
             return;
           }
         }
+        const codeA = (teamACodeIn.value.trim().toUpperCase() || makeCode(teamA, "TMA")).slice(0, 5);
+        const codeB = (teamBCodeIn.value.trim().toUpperCase() || makeCode(teamB, "TMB")).slice(0, 5);
+        const meta = MATCH_FORMATS.find((f) => f.id === format);
         closeModal();
         onCreate?.({
-          title: titleIn.value.trim() || `${teamA} vs ${teamB}`,
+          title: titleIn.value.trim() || `${codeA} vs ${codeB} • ${meta?.label || format}`,
           format,
           venue: venueIn.value.trim() || "Cricket Ground",
           pitch: pitchIn.value.trim() || "Balanced Night Track",
           umpires: umpiresIn.value.trim(),
           streamUrl: sUrl,
-          teamA, teamACode: makeCode(teamA, "TMA"),
-          teamB, teamBCode: makeCode(teamB, "TMB"),
+          teamA, teamACode: codeA,
+          teamB, teamBCode: codeB,
           totalOvers: format === "TEST" ? 0 : Math.max(0, Math.min(200, Number(oversIn.value || 20))),
           maxOversPerBowler: format === "TEST" ? 0 : Math.max(0, Math.min(100, Number(maxBwlIn.value || 4))),
           drsCount: Math.max(0, Math.min(10, Number(drsIn.value || 2))),
           tossWinner: tossSide === "A" ? teamA : teamB,
           tossDecision,
-          opener1: opener1In.value.trim(),
-          opener2: opener2In.value.trim(),
+          opener1: o1,
+          opener2: o2,
           openingBowler: bowlerIn.value.trim(),
           teamASquad: sqA,
           teamBSquad: sqB
