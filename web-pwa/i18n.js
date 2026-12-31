@@ -53,6 +53,46 @@ export const BOWLING_STYLES = [
 
 export const MATCH_PRESETS = [
   {
+    label: "BAN vs IND • T20I",
+    format: "T20I",
+    teamA: "Bangladesh", teamACode: "BAN",
+    teamB: "India", teamBCode: "IND",
+    venue: "Shere Bangla Stadium, Dhaka",
+    pitch: "Slow Turn • Dew Factor Late",
+    sqA: ["T. Hasan", "L. Das", "N. Shanto", "S. Al Hasan", "T. Hridoy", "Mahmudullah", "J. Ali", "M. Miraz", "T. Ahmed", "M. Rahman"],
+    sqB: ["R. Sharma", "Y. Jaiswal", "V. Kohli", "S. Yadav", "H. Pandya", "R. Pant", "R. Jadeja", "J. Bumrah", "A. Singh", "K. Yadav"]
+  },
+  {
+    label: "BAN vs PAK • ODI",
+    format: "ODI",
+    teamA: "Bangladesh", teamACode: "BAN",
+    teamB: "Pakistan", teamBCode: "PAK",
+    venue: "Zahur Ahmed Stadium, Chattogram",
+    pitch: "Balanced Surface • Good Carry",
+    sqA: ["T. Hasan", "L. Das", "N. Shanto", "M. Rahim", "S. Al Hasan", "Mahmudullah", "M. Miraz", "T. Ahmed", "S. Islam", "M. Rahman"],
+    sqB: ["F. Zaman", "S. Ayub", "B. Azam", "M. Rizwan", "S. Shakeel", "I. Ahmed", "S. Khan", "S. Afridi", "N. Shah", "H. Rauf"]
+  },
+  {
+    label: "BAN vs SL • T20I",
+    format: "T20I",
+    teamA: "Bangladesh", teamACode: "BAN",
+    teamB: "Sri Lanka", teamBCode: "SL",
+    venue: "Sylhet International Stadium",
+    pitch: "True Bounce • Lush Outfield",
+    sqA: ["L. Das", "T. Hasan", "N. Shanto", "T. Hridoy", "S. Al Hasan", "Mahmudullah", "M. Miraz", "R. Hossain", "T. Ahmed", "M. Rahman"],
+    sqB: ["P. Nissanka", "K. Mendis", "K. Perera", "C. Asalanka", "D. de Silva", "D. Shanaka", "W. Hasaranga", "M. Theekshana", "M. Pathirana", "D. Madushanka"]
+  },
+  {
+    label: "IND vs PAK • T20I",
+    format: "T20I",
+    teamA: "India", teamACode: "IND",
+    teamB: "Pakistan", teamBCode: "PAK",
+    venue: "Narendra Modi Stadium, Ahmedabad",
+    pitch: "Flat Deck • High Scoring",
+    sqA: ["R. Sharma", "V. Kohli", "S. Yadav", "R. Pant", "H. Pandya", "S. Dube", "R. Jadeja", "J. Bumrah", "A. Singh", "K. Yadav"],
+    sqB: ["B. Azam", "M. Rizwan", "F. Zaman", "S. Ayub", "I. Ahmed", "S. Khan", "I. Wasim", "S. Afridi", "N. Shah", "H. Rauf"]
+  },
+  {
     label: "IND vs AUS • T20I",
     format: "T20I",
     teamA: "India", teamACode: "IND",
@@ -61,6 +101,16 @@ export const MATCH_PRESETS = [
     pitch: "True Bounce • Fast Outfield",
     sqA: ["R. Sharma", "V. Kohli", "S. Yadav", "H. Pandya", "R. Pant", "R. Jadeja", "J. Bumrah", "M. Shami", "A. Singh", "K. Yadav"],
     sqB: ["T. Head", "M. Marsh", "S. Smith", "G. Maxwell", "J. Inglis", "M. Stoinis", "P. Cummins", "M. Starc", "J. Hazlewood", "A. Zampa"]
+  },
+  {
+    label: "IND vs ENG • ODI",
+    format: "ODI",
+    teamA: "India", teamACode: "IND",
+    teamB: "England", teamBCode: "ENG",
+    venue: "Wankhede Stadium, Mumbai",
+    pitch: "Hard Pitch • Quick Outfield",
+    sqA: ["R. Sharma", "S. Gill", "V. Kohli", "S. Iyer", "KL Rahul", "H. Pandya", "R. Jadeja", "M. Shami", "J. Bumrah", "K. Yadav"],
+    sqB: ["P. Salt", "B. Duckett", "J. Root", "H. Brook", "J. Buttler", "L. Livingstone", "S. Curran", "C. Woakes", "M. Wood", "A. Rashid"]
   },
   {
     label: "ENG vs SA • ODI",
@@ -91,6 +141,86 @@ export const MATCH_PRESETS = [
     pitch: "Red Ball • Day 1 Seam",
     sqA: ["U. Khawaja", "M. Labuschagne", "S. Smith", "T. Head", "M. Marsh", "A. Carey", "P. Cummins", "M. Starc", "N. Lyon", "J. Hazlewood"],
     sqB: ["Z. Crawley", "B. Duckett", "O. Pope", "J. Root", "H. Brook", "B. Stokes", "J. Smith", "C. Woakes", "M. Wood", "J. Leach"]
+  },
+  {
+    label: "AFG vs BAN • ODI",
+    format: "ODI",
+    teamA: "Afghanistan", teamACode: "AFG",
+    teamB: "Bangladesh", teamBCode: "BAN",
+    venue: "Sharjah Cricket Stadium",
+    pitch: "Dry Surface • Spin Assist",
+    sqA: ["R. Gurbaz", "I. Zadran", "R. Shah", "H. Shahidi", "A. Omarzai", "M. Nabi", "G. Naib", "R. Khan", "M. Ur Rahman", "F. Farooqi"],
+    sqB: ["T. Hasan", "L. Das", "N. Shanto", "M. Rahim", "S. Al Hasan", "T. Hridoy", "M. Miraz", "T. Ahmed", "S. Islam", "M. Rahman"]
+  },
+  {
+    label: "SL vs IND • ODI",
+    format: "ODI",
+    teamA: "Sri Lanka", teamACode: "SL",
+    teamB: "India", teamBCode: "IND",
+    venue: "R. Premadasa Stadium, Colombo",
+    pitch: "Grippy Track • Turn Under Lights",
+    sqA: ["P. Nissanka", "A. Fernando", "K. Mendis", "S. Samarawickrama", "C. Asalanka", "D. Shanaka", "W. Hasaranga", "D. Wellalage", "M. Theekshana", "L. Kumara"],
+    sqB: ["R. Sharma", "S. Gill", "V. Kohli", "S. Iyer", "KL Rahul", "A. Patel", "W. Sundar", "K. Yadav", "M. Siraj", "A. Singh"]
+  },
+  {
+    label: "WI vs ENG • T20I",
+    format: "T20I",
+    teamA: "West Indies", teamACode: "WI",
+    teamB: "England", teamBCode: "ENG",
+    venue: "Kensington Oval, Barbados",
+    pitch: "Good Pace • Short Boundaries",
+    sqA: ["B. King", "J. Charles", "N. Pooran", "R. Powell", "S. Rutherford", "A. Russell", "R. Shepherd", "A. Hosein", "A. Joseph", "G. Motie"],
+    sqB: ["P. Salt", "J. Buttler", "W. Jacks", "H. Brook", "L. Livingstone", "J. Bethell", "S. Curran", "J. Archer", "A. Rashid", "R. Topley"]
+  },
+  {
+    label: "SA vs AUS • Test",
+    format: "TEST",
+    teamA: "South Africa", teamACode: "RSA",
+    teamB: "Australia", teamBCode: "AUS",
+    venue: "Newlands, Cape Town",
+    pitch: "Lively Seam • Steep Bounce",
+    sqA: ["A. Markram", "T. Bavuma", "T. Stubbs", "D. Bedingham", "K. Verreynne", "M. Jansen", "W. Mulder", "K. Rabada", "K. Maharaj", "A. Nortje"],
+    sqB: ["U. Khawaja", "M. Labuschagne", "S. Smith", "T. Head", "M. Marsh", "A. Carey", "P. Cummins", "M. Starc", "N. Lyon", "J. Hazlewood"]
+  },
+  {
+    label: "NZ vs AUS • T20I",
+    format: "T20I",
+    teamA: "New Zealand", teamACode: "NZ",
+    teamB: "Australia", teamBCode: "AUS",
+    venue: "Eden Park, Auckland",
+    pitch: "True Bounce • Short Straight",
+    sqA: ["D. Conway", "F. Allen", "R. Ravindra", "D. Mitchell", "G. Phillips", "M. Chapman", "M. Santner", "T. Southee", "L. Ferguson", "M. Henry"],
+    sqB: ["T. Head", "M. Marsh", "J. Inglis", "G. Maxwell", "M. Stoinis", "T. David", "P. Cummins", "A. Zampa", "J. Hazlewood", "M. Starc"]
+  },
+  {
+    label: "IRE vs ZIM • ODI",
+    format: "ODI",
+    teamA: "Ireland", teamACode: "IRE",
+    teamB: "Zimbabwe", teamBCode: "ZIM",
+    venue: "Malahide, Dublin",
+    pitch: "Green Top • Swing Early",
+    sqA: ["P. Stirling", "A. Balbirnie", "H. Tector", "L. Tucker", "C. Campher", "G. Dockrell", "M. Adair", "J. Little", "C. Young", "A. McBrine"],
+    sqB: ["C. Ervine", "B. Bennett", "S. Raza", "S. Williams", "R. Burl", "C. Madande", "B. Muzarabani", "R. Ngarava", "T. Chatara", "W. Masakadza"]
+  },
+  {
+    label: "NED vs NEP • T20I",
+    format: "T20I",
+    teamA: "Netherlands", teamACode: "NED",
+    teamB: "Nepal", teamBCode: "NEP",
+    venue: "VRA Ground, Amstelveen",
+    pitch: "Seam Movement • Even Bounce",
+    sqA: ["M. O'Dowd", "V. Singh", "S. Engelbrecht", "S. Edwards", "B. de Leede", "T. Nidamanuru", "L. van Beek", "T. Pringle", "A. Dutt", "P. van Meekeren"],
+    sqB: ["K. Bhurtel", "A. Sheikh", "R. Paudel", "D. Airee", "K. Malla", "S. Jora", "G. Jha", "K. KC", "S. Kami", "L. Rajbanshi"]
+  },
+  {
+    label: "SCO vs USA • ODI",
+    format: "ODI",
+    teamA: "Scotland", teamACode: "SCO",
+    teamB: "USA", teamBCode: "USA",
+    venue: "The Grange, Edinburgh",
+    pitch: "Fresh Surface • Overhead Swing",
+    sqA: ["G. Munsey", "C. Tear", "B. McMullen", "R. Berrington", "M. Cross", "M. Leask", "C. Greaves", "M. Watt", "B. Currie", "S. Sharif"],
+    sqB: ["M. Patel", "S. Taylor", "A. Gous", "A. Jones", "N. Kumar", "C. Anderson", "H. Singh", "S. Netravalkar", "A. Khan", "N. Kenjige"]
   }
 ];
 

@@ -228,13 +228,15 @@ export function openNewMatchModal({ t, onCreate }) {
   let sqA = [];
   let sqB = [];
 
+  let selectedPreset = "";
+
   const titleIn = el("input", { className: "input", placeholder: "e.g. Weekend Cup Final" });
-  const venueIn = el("input", { className: "input", value: "Local Cricket Ground" });
-  const pitchIn = el("input", { className: "input", value: "Balanced Night Track" });
+  const venueIn = el("input", { className: "input", placeholder: "e.g. Shere Bangla Stadium" });
+  const pitchIn = el("input", { className: "input", placeholder: "Optional pitch condition" });
   const umpiresIn = el("input", { className: "input", placeholder: "Optional umpire names" });
   const streamIn = el("input", { className: "input", type: "url", placeholder: "Optional https:// stream (.m3u8 / .mp4)" });
-  const teamAIn = el("input", { className: "input", value: "India" });
-  const teamBIn = el("input", { className: "input", value: "Australia" });
+  const teamAIn = el("input", { className: "input", placeholder: "Team A name" });
+  const teamBIn = el("input", { className: "input", placeholder: "Team B name" });
   const oversIn = el("input", { className: "input", type: "number", value: "20", min: "0", max: "200" });
   const maxBwlIn = el("input", { className: "input", type: "number", value: "4", min: "0", max: "100" });
   const drsIn = el("input", { className: "input", type: "number", value: "2", min: "0", max: "10" });
@@ -246,6 +248,7 @@ export function openNewMatchModal({ t, onCreate }) {
   const sqBEd = buildSquadEditor("Team B Squad (optional)", sqB, (l) => { sqB = l; });
   const formatDesc = el("div", { className: "tiny muted" });
   const errEl = el("div", { className: "err-text small" });
+  const presetsWrap = el("div", { className: "chip-scroll" });
   const fmtWrap = el("div");
   const tossWrap = el("div");
 
@@ -265,52 +268,99 @@ export function openNewMatchModal({ t, onCreate }) {
 
   const renderToss = () => {
     while (tossWrap.firstChild) tossWrap.removeChild(tossWrap.firstChild);
+    const aLabel = teamAIn.value.trim() || "Team A";
+    const bLabel = teamBIn.value.trim() || "Team B";
     tossWrap.appendChild(el("div", { className: "row-gap wrap" }, [
-      el("button", { type: "button", className: tossSide === "A" ? "chip chip-active" : "chip", text: `${teamAIn.value || "Team A"} won`, onClick: () => { tossSide = "A"; renderToss(); } }),
-      el("button", { type: "button", className: tossSide === "B" ? "chip chip-active" : "chip", text: `${teamBIn.value || "Team B"} won`, onClick: () => { tossSide = "B"; renderToss(); } }),
+      el("button", { type: "button", className: tossSide === "A" ? "chip chip-active" : "chip", text: `${aLabel} won`, onClick: () => { tossSide = "A"; renderToss(); } }),
+      el("button", { type: "button", className: tossSide === "B" ? "chip chip-active" : "chip", text: `${bLabel} won`, onClick: () => { tossSide = "B"; renderToss(); } }),
       el("button", { type: "button", className: tossDecision === "BAT" ? "chip chip-active" : "chip", text: "BAT first", onClick: () => { tossDecision = "BAT"; renderToss(); } }),
       el("button", { type: "button", className: tossDecision === "BOWL" ? "chip chip-active" : "chip", text: "BOWL first", onClick: () => { tossDecision = "BOWL"; renderToss(); } })
     ]));
   };
 
+  const clearFormToBlank = () => {
+    selectedPreset = "";
+    format = "T20I";
+    tossSide = "A";
+    tossDecision = "BAT";
+    teamAIn.value = "";
+    teamBIn.value = "";
+    titleIn.value = "";
+    venueIn.value = "";
+    pitchIn.value = "";
+    umpiresIn.value = "";
+    streamIn.value = "";
+    opener1In.value = "";
+    opener2In.value = "";
+    bowlerIn.value = "";
+    oversIn.value = "20";
+    maxBwlIn.value = "4";
+    drsIn.value = "2";
+    sqA = [];
+    sqB = [];
+    sqAEd.setList(sqA);
+    sqBEd.setList(sqB);
+    errEl.textContent = "";
+    renderPresets();
+    renderFormat();
+    renderToss();
+  };
+
+  const renderPresets = () => {
+    while (presetsWrap.firstChild) presetsWrap.removeChild(presetsWrap.firstChild);
+    if (selectedPreset) {
+      presetsWrap.appendChild(el("button", {
+        type: "button",
+        className: "chip chip-warn",
+        text: "Clear",
+        onClick: clearFormToBlank
+      }));
+    }
+    MATCH_PRESETS.forEach((p) => {
+      presetsWrap.appendChild(el("button", {
+        type: "button",
+        className: selectedPreset === p.label ? "chip chip-active" : "chip chip-accent",
+        text: p.label,
+        onClick: () => {
+          selectedPreset = p.label;
+          format = p.format;
+          const m = MATCH_FORMATS.find((x) => x.id === p.format);
+          teamAIn.value = p.teamA;
+          teamBIn.value = p.teamB;
+          venueIn.value = p.venue;
+          pitchIn.value = p.pitch;
+          oversIn.value = String(m.defaultOvers);
+          maxBwlIn.value = String(m.defaultMaxPerBowler);
+          drsIn.value = String(m.defaultDrs);
+          titleIn.value = p.label;
+          sqA = [...p.sqA];
+          sqB = [...p.sqB];
+          sqAEd.setList(sqA);
+          sqBEd.setList(sqB);
+          opener1In.value = p.sqA[0] || "";
+          opener2In.value = p.sqA[1] || "";
+          bowlerIn.value = p.sqB[7] || p.sqB[6] || p.sqB[0] || "";
+          tossSide = "A";
+          tossDecision = "BAT";
+          errEl.textContent = "";
+          renderPresets();
+          renderFormat();
+          renderToss();
+        }
+      }));
+    });
+  };
+
   teamAIn.addEventListener("input", renderToss);
   teamBIn.addEventListener("input", renderToss);
 
-  const presets = el("div", { className: "chip-row" },
-    MATCH_PRESETS.map((p) => el("button", {
-      type: "button",
-      className: "chip chip-accent",
-      text: p.label,
-      onClick: () => {
-        format = p.format;
-        const m = MATCH_FORMATS.find((x) => x.id === p.format);
-        teamAIn.value = p.teamA;
-        teamBIn.value = p.teamB;
-        venueIn.value = p.venue;
-        pitchIn.value = p.pitch;
-        oversIn.value = String(m.defaultOvers);
-        maxBwlIn.value = String(m.defaultMaxPerBowler);
-        drsIn.value = String(m.defaultDrs);
-        titleIn.value = `${p.teamA} vs ${p.teamB}`;
-        sqA = [...p.sqA];
-        sqB = [...p.sqB];
-        sqAEd.setList(sqA);
-        sqBEd.setList(sqB);
-        opener1In.value = p.sqA[0] || "";
-        opener2In.value = p.sqA[1] || "";
-        bowlerIn.value = p.sqB[6] || p.sqB[0] || "";
-        renderFormat();
-        renderToss();
-      }
-    }))
-  );
-
+  renderPresets();
   renderFormat();
   renderToss();
 
   const body = el("div", { className: "stack-sm" }, [
-    el("div", { className: "field-label", text: "Quick International Presets" }),
-    presets,
+    el("div", { className: "field-label", text: "Quick International Presets (optional)" }),
+    presetsWrap,
     el("div", { className: "field-label", text: "Format" }),
     fmtWrap,
     formatDesc,
