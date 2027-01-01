@@ -3294,24 +3294,55 @@ export function openStartFixtureModal({ tournament, fixture, onStart }) {
   const pitchIn = el("input", { type: "text", className: "input", placeholder: "Pitch (optional)" });
   const umpIn = el("input", { type: "text", className: "input", placeholder: "Umpires (optional)" });
 
-  const tossWrap = el("div", { className: "seg-2" });
-  const decWrap = el("div", { className: "seg-2" });
+  const tossWrap = el("div", { className: "seg-2", role: "group", "aria-label": "Toss Winner" });
+  const decWrap = el("div", { className: "seg-2", role: "group", "aria-label": "Toss Decision" });
+  const tossSummary = el("div", { className: "tiny form-summary" });
   const batChips = el("div", { className: "row-gap wrap" });
   const bowlChips = el("div", { className: "row-gap wrap" });
+
+  const codeA = tA.code || tA.name;
+  const codeB = tB.code || tB.name;
+
+  const tossBtns = [["A", codeA], ["B", codeB]].map(([k, label]) => {
+    const btn = el("button", {
+      type: "button",
+      className: "seg-opt",
+      text: label,
+      onClick: () => { tossSide = k; renderControls(); }
+    });
+    tossWrap.appendChild(btn);
+    return [k, btn];
+  });
+  const decBtns = [["BAT", "Bat First"], ["BOWL", "Bowl First"]].map(([k, label]) => {
+    const btn = el("button", {
+      type: "button",
+      className: "seg-opt",
+      text: label,
+      onClick: () => { tossDecision = k; renderControls(); }
+    });
+    decWrap.appendChild(btn);
+    return [k, btn];
+  });
 
   const renderControls = () => {
     const batFirstA = (tossSide === "A" && tossDecision === "BAT") || (tossSide === "B" && tossDecision === "BOWL");
     const batSq = batFirstA ? (tA.players || []) : (tB.players || []);
     const bwlSq = batFirstA ? (tB.players || []) : (tA.players || []);
 
-    while (tossWrap.firstChild) tossWrap.removeChild(tossWrap.firstChild);
-    [["A", tA.code], ["B", tB.code]].forEach(([k, label]) => {
-      tossWrap.appendChild(el("button", { type: "button", className: tossSide === k ? "seg-opt active" : "seg-opt", text: label, onClick: () => { tossSide = k; renderControls(); } }));
+    tossBtns.forEach(([k, btn]) => {
+      const isActive = tossSide === k;
+      btn.classList.toggle("active", isActive);
+      btn.setAttribute("aria-pressed", String(isActive));
     });
-    while (decWrap.firstChild) decWrap.removeChild(decWrap.firstChild);
-    [["BAT", "Bat First"], ["BOWL", "Bowl First"]].forEach(([k, label]) => {
-      decWrap.appendChild(el("button", { type: "button", className: tossDecision === k ? "seg-opt active" : "seg-opt", text: label, onClick: () => { tossDecision = k; renderControls(); } }));
+    decBtns.forEach(([k, btn]) => {
+      const isActive = tossDecision === k;
+      btn.classList.toggle("active", isActive);
+      btn.setAttribute("aria-pressed", String(isActive));
     });
+    const batTeam = batFirstA ? codeA : codeB;
+    const bowlTeam = batFirstA ? codeB : codeA;
+    tossSummary.textContent = `${batTeam} batting first • ${bowlTeam} bowling first`;
+
     while (batChips.firstChild) batChips.removeChild(batChips.firstChild);
     batSq.forEach((p) => {
       batChips.appendChild(el("button", {
@@ -3346,8 +3377,15 @@ export function openStartFixtureModal({ tournament, fixture, onStart }) {
       style: { margin: 0 },
       text: `${tournament.name} • M${fixture.matchNumber} (${fixture.roundLabel}) • ${tournament.format} • ${tournament.totalOvers} ov • ${tournament.venue || "Stadium"}`
     }),
-    field("Toss Winner", tossWrap),
-    field("Decision", decWrap),
+    el("div", { className: "stack-xs" }, [
+      el("span", { className: "field-label", text: "Toss Winner" }),
+      tossWrap
+    ]),
+    el("div", { className: "stack-xs" }, [
+      el("span", { className: "field-label", text: "Decision" }),
+      decWrap
+    ]),
+    tossSummary,
     batChips,
     field("Striker", o1In),
     field("Non-striker", o2In),

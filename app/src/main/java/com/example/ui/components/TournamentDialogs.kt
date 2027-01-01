@@ -1539,17 +1539,19 @@ fun StartTournamentFixtureDialog(
     val teamA = tournament.teamById(fixture.teamAId) ?: return
     val teamB = tournament.teamById(fixture.teamBId) ?: return
 
-    var tossWinnerIsA by remember { mutableStateOf(true) }
-    var tossDecision by remember { mutableStateOf(TossDecision.BAT) }
+    var tossWinnerIsA by remember(fixture.id) { mutableStateOf(true) }
+    var tossDecision by remember(fixture.id) { mutableStateOf(TossDecision.BAT) }
     val battingFirstIsA = (tossWinnerIsA && tossDecision == TossDecision.BAT) || (!tossWinnerIsA && tossDecision == TossDecision.BOWL)
     val battingSquad = if (battingFirstIsA) teamA.players else teamB.players
     val bowlingSquad = if (battingFirstIsA) teamB.players else teamA.players
+    val codeA = teamA.code.ifBlank { teamA.name }
+    val codeB = teamB.code.ifBlank { teamB.name }
 
-    var opener1 by remember { mutableStateOf("") }
-    var opener2 by remember { mutableStateOf("") }
-    var bowler by remember { mutableStateOf("") }
-    var pitch by remember { mutableStateOf("") }
-    var umpires by remember { mutableStateOf("") }
+    var opener1 by remember(fixture.id) { mutableStateOf("") }
+    var opener2 by remember(fixture.id) { mutableStateOf("") }
+    var bowler by remember(fixture.id) { mutableStateOf("") }
+    var pitch by remember(fixture.id) { mutableStateOf("") }
+    var umpires by remember(fixture.id) { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1572,8 +1574,8 @@ fun StartTournamentFixtureDialog(
 
                 Text("Toss Winner", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = tossWinnerIsA, onClick = { tossWinnerIsA = true }, label = { Text(teamA.code) })
-                    FilterChip(selected = !tossWinnerIsA, onClick = { tossWinnerIsA = false }, label = { Text(teamB.code) })
+                    FilterChip(selected = tossWinnerIsA, onClick = { tossWinnerIsA = true }, label = { Text(codeA) })
+                    FilterChip(selected = !tossWinnerIsA, onClick = { tossWinnerIsA = false }, label = { Text(codeB) })
                 }
 
                 Text("Decision", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
@@ -1581,6 +1583,11 @@ fun StartTournamentFixtureDialog(
                     FilterChip(selected = tossDecision == TossDecision.BAT, onClick = { tossDecision = TossDecision.BAT }, label = { Text("Bat First") })
                     FilterChip(selected = tossDecision == TossDecision.BOWL, onClick = { tossDecision = TossDecision.BOWL }, label = { Text("Bowl First") })
                 }
+                Text(
+                    text = "${if (battingFirstIsA) codeA else codeB} batting first • ${if (battingFirstIsA) codeB else codeA} bowling first",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
 
                 if (battingSquad.isNotEmpty()) {
                     Text("Tap Openers (${if (battingFirstIsA) teamA.code else teamB.code})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
