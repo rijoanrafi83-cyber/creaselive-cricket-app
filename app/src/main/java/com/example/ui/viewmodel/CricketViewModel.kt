@@ -12,6 +12,7 @@ import com.example.data.model.BallEvent
 import com.example.data.model.BattingStyle
 import com.example.data.model.BowlingStyle
 import com.example.data.model.CricketMatch
+import com.example.data.model.CricketTournament
 import com.example.data.model.DeliveryInput
 import com.example.data.model.MatchFormat
 import com.example.data.model.MatchStatus
@@ -19,6 +20,9 @@ import com.example.data.model.MilestoneAlert
 import com.example.data.model.PlayerRole
 import com.example.data.model.ThemePreference
 import com.example.data.model.TossDecision
+import com.example.data.model.TournamentCodec
+import com.example.data.model.TournamentFixture
+import com.example.data.model.TournamentTeam
 import com.example.data.model.UserProfile
 import com.example.domain.CricketEngine
 import com.example.ui.localization.AppLanguage
@@ -75,6 +79,9 @@ class CricketViewModel(
     private val _snackbarMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarMessage = _snackbarMessage.asSharedFlow()
 
+    private val _undoSnackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val undoSnackbarEvents = _undoSnackbarEvents.asSharedFlow()
+
     private val _latestBannerAlert = MutableStateFlow<MilestoneAlert?>(null)
     val latestBannerAlert: StateFlow<MilestoneAlert?> = _latestBannerAlert.asStateFlow()
 
@@ -130,6 +137,19 @@ class CricketViewModel(
             val fsErr = unwrapFirestoreError(error) ?: throw error
             Log.w(TAG, "Matches observe error", fsErr)
             emit(UiState.Error(fsErr.message ?: "Unable to load matches"))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    val tournamentsState: StateFlow<UiState<List<CricketTournament>>> = repository.observeTournaments(currentUserId)
+        .map<List<CricketTournament>, UiState<List<CricketTournament>>> { UiState.Success(it) }
+        .catch { error ->
+            val fsErr = unwrapFirestoreError(error) ?: throw error
+            Log.w(TAG, "Tournaments observe error", fsErr)
+            emit(UiState.Success(emptyList()))
         }
         .stateIn(
             scope = viewModelScope,
@@ -241,7 +261,10 @@ class CricketViewModel(
         teamBSquad: List<String> = emptyList(),
         pitchCondition: String = "Balanced Night Track",
         umpires: String = "",
-        isSuperOver: Boolean = false
+        isSuperOver: Boolean = false,
+        seriesName: String = "",
+        teamAColorHex: String = "",
+        teamBColorHex: String = ""
     ) {
         val cleanTeamA = teamA.trim()
         val cleanTeamB = teamB.trim()
@@ -269,7 +292,10 @@ class CricketViewModel(
                 teamBSquad = teamBSquad,
                 pitchCondition = pitchCondition,
                 umpires = umpires,
-                isSuperOver = isSuperOver
+                isSuperOver = isSuperOver,
+                seriesName = seriesName,
+                teamAColorHex = teamAColorHex,
+                teamBColorHex = teamBColorHex
             )
             val result = repository.createMatch(
                 title = title.trim(),
@@ -299,6 +325,151 @@ class CricketViewModel(
             }.onFailure { e ->
                 emitToast(e.localizedMessage ?: "Failed to create match.")
             }
+        }
+    }
+
+    fun createTournament(
+        name: String,
+        format: MatchFormat,
+        totalOvers: Int,
+        maxOversPerBowler: Int,
+        venue: String,
+        drsPerTeam: Int,
+        doubleRoundRobin: Boolean,
+        teams: List<TournamentTeam>
+    ) {
+        val cleanName = name.trim()
+        val validTeams = teams.filter { it.name.isNotBlank() }
+        if (cleanName.isBlank()) {
+            emitToast("Please enter a tournament name.")
+            return
+        }
+        if (validTeams.size < 2) {
+            emitToast("Please add at least 2 teams.")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val fixtures = TournamentCodec.generateRoundRobinFixtures(validTeams, doubleRoundRobin)
+            val tournament = CricketTournament(
+                userId = currentUserId,
+                name = cleanName,
+                format = format.name,
+                totalOvers = if (format == MatchFormat.TEST) 0L else totalOvers.coerceIn(1, 200).toLong(),
+                maxOversPerBowler = if (format == MatchFormat.TEST) 0L else maxOversPerBowler.coerceIn(1, 100).toLong(),
+                venue = venue.trim().ifBlank { "Stadium" },
+                drsPerTeam = drsPerTeam.coerceIn(0, 10),
+                doubleRoundRobin = doubleRoundRobin,
+                teams = validTeams,
+                fixtures = fixtures,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+            val res = repository.saveTournament(tournament)
+            _isBusy.value = false
+            res.onSuccess {
+                emitToast("Tournament \"$cleanName\" created with ${fixtures.size} fixtures!")
+            }.onFailure { e ->
+                emitToast(e.localizedMessage ?: "Failed to create tournament.")
+            }
+        }
+    }
+
+    fun saveTournament(tournament: CricketTournament) {
+        viewModelScope.launch {
+            val res = repository.saveTournament(tournament)
+            res.onSuccess {
+                emitToast("Tournament updated.")
+            }.onFailure { e ->
+                emitToast(e.localizedMessage ?: "Failed to update tournament.")
+            }
+        }
+    }
+
+    fun deleteTournament(tournamentId: String) {
+        viewModelScope.launch {
+            val res = repository.deleteTournament(tournamentId)
+            res.onSuccess {
+                emitToast("Tournament deleted.")
+            }.onFailure { e ->
+                emitToast(e.localizedMessage ?: "Failed to delete tournament.")
+            }
+        }
+    }
+
+    fun startTournamentFixtureMatch(
+        tournament: CricketTournament,
+        fixture: TournamentFixture,
+        tossWinner: String,
+        tossDecision: TossDecision,
+        opener1: String,
+        opener2: String,
+        openingBowler: String,
+        pitchCondition: String = "Balanced Night Track",
+        umpires: String = ""
+    ) {
+        val teamA = tournament.teamById(fixture.teamAId) ?: return
+        val teamB = tournament.teamById(fixture.teamBId) ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val format = tournament.formatEnum
+            val totalOvers = if (format == MatchFormat.TEST) 0 else tournament.totalOvers.toInt().coerceAtLeast(1)
+            val maxBowler = if (format == MatchFormat.TEST) 0 else tournament.maxOversPerBowler.toInt().coerceAtLeast(1)
+            val initialSnapshot = CricketEngine.createInitialSnapshot(
+                teamA = teamA.name,
+                teamACode = teamA.code,
+                teamB = teamB.name,
+                teamBCode = teamB.code,
+                tossWinner = tossWinner.ifBlank { teamA.name },
+                tossDecision = tossDecision,
+                format = format,
+                opener1 = opener1,
+                opener2 = opener2,
+                openingBowler = openingBowler,
+                teamASquad = teamA.players,
+                teamBSquad = teamB.players,
+                pitchCondition = pitchCondition,
+                umpires = umpires,
+                seriesName = tournament.name,
+                teamAColorHex = teamA.colorHex,
+                teamBColorHex = teamB.colorHex
+            ).let { snap ->
+                snap.copy(
+                    innings1 = snap.innings1.copy(
+                        drsRemainingBatting = tournament.drsPerTeam.coerceIn(0, 10),
+                        drsRemainingBowling = tournament.drsPerTeam.coerceIn(0, 10)
+                    )
+                )
+            }
+            val title = "${tournament.name} • M${fixture.matchNumber}: ${teamA.code} vs ${teamB.code}".take(120)
+            val result = repository.createMatch(
+                title = title,
+                format = format,
+                venue = tournament.venue.ifBlank { "Stadium" },
+                teamA = teamA.name,
+                teamACode = teamA.code,
+                teamB = teamB.name,
+                teamBCode = teamB.code,
+                totalOvers = totalOvers,
+                maxOversPerBowler = maxBowler,
+                tossWinner = tossWinner.ifBlank { teamA.name },
+                tossDecision = tossDecision,
+                initialSnapshot = initialSnapshot,
+                streamUrl = ""
+            )
+            result.onSuccess { matchId ->
+                val updatedFixtures = tournament.fixtures.map {
+                    if (it.id == fixture.id) it.copy(matchId = matchId) else it
+                }
+                repository.saveTournament(tournament.copy(fixtures = updatedFixtures, updatedAtMillis = System.currentTimeMillis()))
+                lastCommittedOverride = null
+                pendingSelectedMatchId = matchId
+                _selectedMatchId.value = matchId
+                _activeTab.value = AppTab.SCORE
+                emitToast("Match started: ${teamA.code} vs ${teamB.code}")
+            }.onFailure { e ->
+                emitToast(e.localizedMessage ?: "Failed to start fixture match.")
+            }
+            _isBusy.value = false
         }
     }
 
@@ -393,10 +564,144 @@ class CricketViewModel(
                 res.onSuccess {
                     recordCommittedOverride(match, outcome.updatedSnapshot, outcome.newStatus, outcome.target, outcome.resultText)
                     dispatchAlerts(outcome.alerts, prefs)
+                    if (outcome.newStatus != MatchStatus.COMPLETED) {
+                        val lbl = outcome.ballEvent.displayLabel
+                        val msg = when {
+                            outcome.ballEvent.wicket -> "Wicket recorded ($lbl)"
+                            lbl == "4" -> "Four recorded"
+                            lbl == "6" -> "Six recorded"
+                            else -> "Ball recorded: $lbl"
+                        }
+                        _undoSnackbarEvents.tryEmit(msg)
+                    }
                 }.onFailure { e ->
                     if (startedVoice) speaker.stop()
                     emitToast(e.localizedMessage ?: "Failed to save delivery.")
                 }
+            }
+        }
+    }
+
+    fun applyDlsTarget(revisedOvers: Int, revisedTarget: Int) {
+        viewModelScope.launch {
+            scoringMutex.withLock {
+                val match = currentActiveMatch() ?: return@withLock
+                if (match.statusEnum == MatchStatus.COMPLETED) {
+                    emitToast("Completed match results are locked.")
+                    return@withLock
+                }
+                if (isCorruptedSnapshot(match)) return@withLock
+                val safeOvers = revisedOvers.coerceIn(1, 50)
+                val safeTarget = revisedTarget.coerceAtLeast(1)
+                val updatedSnap = match.snapshot.copy(
+                    dlsAppliedTarget = safeTarget,
+                    dlsRevisedOvers = safeOvers
+                )
+                val inn = updatedSnap.activeInnings
+                val resultText = if (updatedSnap.activeInningsNumber == 2) {
+                    val ballsLeft = (safeOvers * 6 - inn.legalBalls).coerceAtLeast(0)
+                    val need = (safeTarget - inn.runs).coerceAtLeast(0)
+                    "DLS • ${inn.battingCode} need $need off $ballsLeft balls"
+                } else {
+                    "DLS Target: $safeTarget ($safeOvers ov)"
+                }
+                val ok = saveSnapshotLocked(match, updatedSnap, match.statusEnum, safeTarget, resultText)
+                if (ok) {
+                    emitToast("DLS applied: Target $safeTarget in $safeOvers overs")
+                }
+            }
+        }
+    }
+
+    fun editPastDelivery(ballSequence: Long, editedInput: DeliveryInput) {
+        viewModelScope.launch {
+            scoringMutex.withLock {
+                val match = currentActiveMatch() ?: return@withLock
+                if (match.statusEnum == MatchStatus.COMPLETED) {
+                    emitToast("Completed match results are locked.")
+                    return@withLock
+                }
+                if (isCorruptedSnapshot(match)) return@withLock
+                val allBallsAsc = (activeMatchBallsState.value as? UiState.Success)?.data
+                    ?.sortedBy { it.sequence }
+                    .orEmpty()
+                if (allBallsAsc.isEmpty()) {
+                    emitToast("No ball log loaded to edit.")
+                    return@withLock
+                }
+                _isBusy.value = true
+                val outcome = com.example.domain.DlsAndSeries.replayMatchAfterBallEdit(
+                    match = match,
+                    userId = currentUserId,
+                    allBallsAsc = allBallsAsc,
+                    editedBallSequence = ballSequence,
+                    editedInput = editedInput,
+                    language = appPreferences.value.commentaryLanguage
+                )
+                if (outcome == null) {
+                    _isBusy.value = false
+                    emitToast("Could not replay that delivery.")
+                    return@withLock
+                }
+                val res = repository.replaceMatchAndBalls(
+                    matchId = match.id,
+                    snapshot = outcome.updatedSnapshot,
+                    status = outcome.newStatus,
+                    target = outcome.target,
+                    resultText = outcome.resultText,
+                    updatedBalls = outcome.updatedBalls
+                )
+                _isBusy.value = false
+                res.onSuccess {
+                    recordCommittedOverride(match, outcome.updatedSnapshot, outcome.newStatus, outcome.target, outcome.resultText)
+                    emitToast("Delivery updated & innings recalculated.")
+                }.onFailure { e ->
+                    emitToast(e.localizedMessage ?: "Failed to update delivery.")
+                }
+            }
+        }
+    }
+
+    fun exportBackupJson(onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val matches = (matchesState.value as? UiState.Success)?.data.orEmpty()
+                val profile = (profileState.value as? UiState.Success)?.data
+                val ballsByMatch = mutableMapOf<String, List<BallEvent>>()
+                for (m in matches) {
+                    ballsByMatch[m.id] = repository.fetchBallsForMatch(m.id)
+                }
+                val json = com.example.util.BackupManager.encodeBackup(profile, matches, ballsByMatch)
+                onResult(json)
+            } catch (e: Exception) {
+                emitToast(e.localizedMessage ?: "Failed to prepare backup.")
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun importBackupJson(rawJson: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val parsed = com.example.util.BackupManager.decodeBackup(rawJson).getOrElse { err ->
+                    emitToast(err.localizedMessage ?: "Invalid backup file.")
+                    return@launch
+                }
+                val res = repository.importBackupData(
+                    matches = parsed.matches,
+                    ballsByMatchId = parsed.ballsByMatchId,
+                    profile = parsed.profile
+                )
+                res.onSuccess { count ->
+                    emitToast("Restored $count match${if (count == 1) "" else "es"} from backup.")
+                }.onFailure { err ->
+                    emitToast(err.localizedMessage ?: "Failed to restore backup.")
+                }
+            } finally {
+                _isBusy.value = false
             }
         }
     }

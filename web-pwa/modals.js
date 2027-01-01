@@ -4,11 +4,13 @@ import {
 } from "./i18n.js";
 import {
   allowedWicketTypes, makeCode, normalizeSquad, oversText, formatShareSummary,
-  activeInnings, runRate, extrasTotal, winProbabilityBatting, computeHeadToHead
+  activeInnings, runRate, extrasTotal, winProbabilityBatting, computeHeadToHead,
+  TEAM_COLOR_PALETTE, computeDls, cricketOversToDecimal, availableSeriesNames, computeSeriesStandings
 } from "./engine.js";
 import {
-  el, svgIcon, livePulseBadge, winProbabilityBar, renderMatchSummaryPoster, shareTextOrCopy
+  el, svgIcon, livePulseBadge, winProbabilityBar, renderMatchSummaryPoster, renderFullScorecardPoster, shareTextOrCopy
 } from "./charts.js";
+import { computeTournamentStandings } from "./tournaments.js";
 
 const modalRoot = () => document.getElementById("modal-root");
 
@@ -129,6 +131,25 @@ export function openMatchSummaryShareModal({ match, snap, t, showToast }) {
     body.appendChild(img);
     const actions = el("div", { className: "row-gap wrap", style: { justifyContent: "center" } }, [
       el("a", { href: dataUrl, download: `${(match.teamACode || "match")}_vs_${(match.teamBCode || "live")}.png`, className: "btn btn-ghost", text: "Download PNG" }),
+      el("button", { type: "button", className: "btn btn-tonal", text: "Full Scorecard PNG", onClick: async () => {
+        try {
+          const full = await renderFullScorecardPoster(match, snap);
+          if (full.blob && navigator.canShare) {
+            const f = new File([full.blob], "creaselive-full-scorecard.png", { type: "image/png" });
+            if (navigator.canShare({ files: [f] })) {
+              await navigator.share({ files: [f], title: `${match.title} Scorecard` });
+              return;
+            }
+          }
+          const a = document.createElement("a");
+          a.href = full.dataUrl;
+          a.download = `${(match.teamACode || "match")}_scorecard.png`;
+          a.click();
+          showToast("Full scorecard saved");
+        } catch (_) {
+          showToast("Could not export scorecard");
+        }
+      }}),
       el("button", { type: "button", className: "btn btn-primary", text: t.share || "Share Poster", onClick: async () => {
         if (blob && navigator.canShare) {
           const file = new File([blob], "creaslive-summary.png", { type: "image/png" });
@@ -281,6 +302,34 @@ export function openNewMatchModal({ t, onCreate }) {
   let sqA = [];
   let sqB = [];
   let selectedPreset = "";
+  let colorA = "";
+  let colorB = "";
+
+  const colorPickerRow = (labelText, getVal, setVal) => {
+    const row = el("div", { className: "color-swatches" });
+    const draw = () => {
+      while (row.firstChild) row.removeChild(row.firstChild);
+      TEAM_COLOR_PALETTE.forEach((opt) => {
+        const active = getVal().toUpperCase() === opt.hex.toUpperCase();
+        row.appendChild(el("button", {
+          type: "button",
+          className: active ? "color-swatch active" : "color-swatch",
+          style: { background: opt.hex },
+          "aria-label": `${labelText}: ${opt.label}`,
+          title: opt.label,
+          onClick: () => {
+            setVal(active ? "" : opt.hex);
+            draw();
+          }
+        }));
+      });
+    };
+    draw();
+    return el("div", { className: "stack-xs" }, [
+      el("span", { className: "field-label", text: `${labelText} (optional)` }),
+      row
+    ]);
+  };
   let showSquads = false;
   let activeSquadTab = "A";
 
@@ -648,6 +697,8 @@ export function openNewMatchModal({ t, onCreate }) {
     ]),
     formSection("Match Details (Optional)", [
       field("Match Title", titleIn),
+      colorPickerRow("Team A Color", () => colorA, (v) => { colorA = v; }),
+      colorPickerRow("Team B Color", () => colorB, (v) => { colorB = v; }),
       field("Venue / Stadium", venueIn),
       field("Pitch Condition", pitchIn),
       field("Umpires", umpiresIn)
@@ -737,7 +788,10 @@ export function openNewMatchModal({ t, onCreate }) {
           opener2: o2,
           openingBowler: bowlerIn.value.trim(),
           teamASquad: sqA,
-          teamBSquad: sqB
+          teamBSquad: sqB,
+          seriesName: "",
+          teamAColorHex: colorA,
+          teamBColorHex: colorB
         });
       }})
     ],
@@ -1597,4 +1651,1030 @@ export function openMatchPreviewModal({ match, snap, allMatches, t, onOpenMatch,
     ])
   ], true);
 }
+
+export function openSeriesStandingsModal({ matches, t }) {
+  const seriesNames = availableSeriesNames(matches);
+  let selected = seriesNames[0] || "";
+  const body = el("div", { className: "match-form" });
+
+  const renderBody = () => {
+    while (body.firstChild) body.removeChild(body.firstChild);
+    if (!seriesNames.length) {
+      body.appendChild(el("div", { className: "form-section center-col" }, [
+        el("strong", { className: "small", text: "No Tournaments / Series Yet" }),
+        el("p", {
+          className: "tiny muted",
+          style: { margin: 0, textAlign: "center" },
+          text: "Add a Tournament / Series name when creating a match to track live points and ICC Net Run Rate."
+        })
+      ]));
+      return;
+    }
+
+    body.appendChild(el("div", { className: "chip-scroll" }, seriesNames.map((name) => el("button", {
+      type: "button",
+      className: selected === name ? "chip chip-active" : "chip",
+      text: name,
+      onClick: () => { selected = name; renderBody(); }
+    }))));
+
+    const table = computeSeriesStandings(matches, selected);
+    body.appendChild(el("div", { className: "row-between tiny muted" }, [
+      el("span", { text: table.seriesName }),
+      el("span", { className: "mono", text: `${table.completedMatches}/${table.totalMatches} completed` })
+    ]));
+
+    const thead = el("thead", {}, [
+      el("tr", {}, [
+        el("th", { text: "Team" }),
+        el("th", { text: "P" }),
+        el("th", { text: "W" }),
+        el("th", { text: "L" }),
+        el("th", { text: "T" }),
+        el("th", { text: "Pts" }),
+        el("th", { text: "NRR" })
+      ])
+    ]);
+    const tbody = el("tbody", {}, table.rows.map((r, idx) => {
+      const nrrStr = `${r.netRunRate >= 0 ? "+" : ""}${r.netRunRate.toFixed(3)}`;
+      return el("tr", {}, [
+        el("td", {}, [
+          el("div", { className: "row-gap", style: { gap: "6px" } }, [
+            el("span", { className: "tiny mono muted", text: `${idx + 1}.` }),
+            el("strong", { className: "small text-ellipsis", text: r.teamCode || r.teamName })
+          ])
+        ]),
+        el("td", { className: "mono", text: String(r.played) }),
+        el("td", { className: "mono", text: String(r.won) }),
+        el("td", { className: "mono", text: String(r.lost) }),
+        el("td", { className: "mono", text: String(r.tied + r.noResult) }),
+        el("td", { className: "mono accent-text", style: { fontWeight: 800 }, text: String(r.points) }),
+        el("td", { className: r.netRunRate >= 0 ? "mono accent-text" : "mono muted", text: nrrStr })
+      ]);
+    }));
+    body.appendChild(el("div", { className: "card table-wrap", style: { padding: "8px 10px" } }, [
+      el("table", { className: "sc-table standings-table" }, [thead, tbody])
+    ]));
+    body.appendChild(el("p", {
+      className: "tiny muted",
+      style: { margin: 0 },
+      text: "Points: Win = 2, Tie / No Result = 1. All-out innings count full allocated overs in ICC NRR."
+    }));
+  };
+
+  renderBody();
+  openModal("Series Points Table", body, [
+    el("button", { type: "button", className: "btn btn-primary", text: t?.close || "Close", onClick: closeModal })
+  ], true);
+}
+
+export function openDlsCalculatorModal({ activeMatch, snap, t, lang = "en", onApply }) {
+  const isBn = lang === "bn";
+  const activeInn = snap ? activeInnings(snap) : null;
+  const isLiveChase = Boolean(activeMatch && activeMatch.status === "LIVE" && snap?.activeInningsNumber === 2);
+  const isLivePrefilled = Boolean(activeMatch && activeMatch.status !== "COMPLETED");
+
+  const initFormat = activeMatch?.format === "ODI" ? "ODI" : "T20I";
+  const defOvers = activeMatch?.totalOvers > 0 ? Math.min(50, activeMatch.totalOvers) : (initFormat === "ODI" ? 50 : 20);
+  const inn1Score = activeMatch
+    ? (snap?.innings1?.r ?? activeMatch?.innings1Score ?? 0)
+    : (initFormat === "ODI" ? 260 : 165);
+  const defT2Overs = snap?.dlsRevisedOvers > 0
+    ? Math.max(1, Math.min(defOvers, snap.dlsRevisedOvers))
+    : Math.max(5, defOvers - (initFormat === "ODI" ? 10 : 4));
+  const curWkts = isLiveChase ? Math.max(0, Math.min(9, activeInn?.w || 0)) : 0;
+
+  const team1Label = snap?.innings1?.bc || "Team 1";
+  const team2Label = snap?.innings2?.bc || snap?.innings1?.blc || "Team 2";
+
+  let scenario = isLiveChase ? "mid" : "second"; // second | mid | first
+  let fmt = initFormat;
+  let initOvers = defOvers;
+  let t2Wkts = curWkts;
+
+  const t1ScoreIn = el("input", { className: "input mono", type: "number", min: "0", value: String(inn1Score) });
+  const t2OvIn = el("input", { className: "input mono", type: "number", min: "1", max: "50", step: "0.1", value: String(defT2Overs) });
+  const t1LostIn = el("input", { className: "input mono", type: "number", min: "0", step: "0.1", value: "2" });
+
+  const scenarioWrap = el("div", { className: "dls-scenarios" });
+  const fmtWrap = el("div", { className: "seg-2" });
+  const initOvVal = el("span", { className: "dls-stepper-val mono", text: String(initOvers) });
+  const t2OvVal = el("span", { className: "dls-stepper-val mono", text: String(defT2Overs) });
+  const wktsVal = el("span", { className: "dls-stepper-val mono", text: String(t2Wkts) });
+
+  const wktsRow = el("div", { className: "dls-stepper-row" });
+  const t1LostField = el("div");
+  const step2Sub = el("span", { className: "tiny muted" });
+  const resBox = el("div", { className: "dls-result-box" });
+  let lastResult = null;
+
+  const makeStepCard = (num, title, subtitleNodeOrText, children) => {
+    const subNode = typeof subtitleNodeOrText === "string"
+      ? el("span", { className: "tiny muted", text: subtitleNodeOrText })
+      : subtitleNodeOrText;
+    return el("div", { className: "dls-step-card" }, [
+      el("div", { className: "dls-step-head" }, [
+        el("span", { className: "dls-step-badge", text: num }),
+        el("div", { className: "stack-0" }, [
+          el("strong", { className: "dls-step-title", text: title }),
+          subNode
+        ])
+      ]),
+      ...children
+    ]);
+  };
+
+  const makeStepperBtn = (label, ariaLabel, onClick) => el("button", {
+    type: "button",
+    className: "dls-stepper-btn",
+    "aria-label": ariaLabel,
+    text: label,
+    onClick
+  });
+
+  const makeResBar = (label, pct, primary) => {
+    const widthPct = Math.max(2, Math.min(100, Number(pct || 0)));
+    return el("div", { className: "dls-res-bar-wrap" }, [
+      el("div", { className: "row-between" }, [
+        el("span", { className: "tiny bold", text: label }),
+        el("span", { className: "tiny mono bold", text: `${widthPct.toFixed(1)}%` })
+      ]),
+      el("div", { className: "dls-res-track" }, [
+        el("div", {
+          className: primary ? "dls-res-fill primary" : "dls-res-fill alt",
+          style: { width: `${widthPct}%` }
+        })
+      ])
+    ]);
+  };
+
+  const updateScenarioCopy = () => {
+    if (scenario === "second") {
+      step2Sub.textContent = isBn
+        ? "২য় দল মোট কত ওভার খেলার সুযোগ পাবে তা ঠিক করুন"
+        : "Set how many total overs Team 2 will get to chase.";
+    } else if (scenario === "mid") {
+      step2Sub.textContent = isBn
+        ? "খেলা থামার সময় কত উইকেট পড়েছে এবং ২য় দল মোট কত ওভার পাবে"
+        : "Set Team 2's revised total overs and wickets already lost.";
+    } else {
+      step2Sub.textContent = isBn
+        ? "১ম ইনিংসে কত ওভার কাটা গেছে এবং ২য় দল কত ওভার পাবে"
+        : "Enter overs lost during 1st innings and Team 2's total overs.";
+    }
+    wktsRow.classList.toggle("hidden", scenario !== "mid");
+    t1LostField.classList.toggle("hidden", scenario !== "first");
+  };
+
+  const computeAndRender = () => {
+    const safeInit = Math.max(1, Math.min(50, initOvers));
+    const t1Score = Math.max(0, Math.floor(Number(t1ScoreIn.value || 0)));
+    const t1Lost = scenario === "first"
+      ? Math.max(0, Math.min(safeInit - 1, cricketOversToDecimal(Number(t1LostIn.value || 0))))
+      : 0;
+    const t2Ov = Math.max(1, Math.min(safeInit, cricketOversToDecimal(Number(t2OvIn.value || safeInit))));
+    const effWkts = scenario === "mid" ? Math.max(0, Math.min(9, t2Wkts)) : 0;
+
+    initOvVal.textContent = String(safeInit);
+    t2OvVal.textContent = t2Ov % 1 === 0 ? String(t2Ov) : t2Ov.toFixed(1);
+    wktsVal.textContent = String(t2Wkts);
+
+    lastResult = computeDls({
+      format: fmt,
+      initialOvers: safeInit,
+      team1Score: t1Score,
+      team2RevisedOvers: t2Ov,
+      team2WicketsLost: effWkts,
+      team1OversLost: t1Lost
+    });
+
+    while (resBox.firstChild) resBox.removeChild(resBox.firstChild);
+    resBox.appendChild(el("div", { className: "dls-step-head" }, [
+      el("span", { className: "dls-step-badge active", text: "3" }),
+      el("strong", {
+        className: "tiny mono accent-text",
+        text: isBn ? "চূড়ান্ত ডিএলএস ফলাফল" : "DLS RESULT SUMMARY"
+      })
+    ]));
+    resBox.appendChild(el("div", { className: "row-between", style: { alignItems: "flex-end" } }, [
+      el("div", { className: "stack-0" }, [
+        el("span", { className: "tiny muted", text: isBn ? "নতুন জয়ের টার্গেট" : "Revised Target" }),
+        el("strong", { className: "big-kpi accent-text", text: String(lastResult.revisedTarget) })
+      ]),
+      el("div", { className: "stack-0", style: { textAlign: "end" } }, [
+        el("span", { className: "tiny muted", text: isBn ? "পার স্কোর (টাই)" : "Par Score (Tie)" }),
+        el("strong", { className: "vs-score-num", text: String(lastResult.parScore) })
+      ])
+    ]));
+
+    const ovText = t2Ov % 1 === 0 ? String(t2Ov) : t2Ov.toFixed(1);
+    const explainText = isBn
+      ? `জিততে ${team2Label}-কে ${ovText} ওভারে ${lastResult.revisedTarget} রান করতে হবে। এই মুহূর্তে ${lastResult.parScore} রান হলে ম্যাচ টাই হবে।`
+      : `${team2Label} needs ${lastResult.revisedTarget} runs in ${ovText} overs to win. ${lastResult.parScore} runs is a tie (Par score).`;
+
+    const summaryBox = el("div", { className: "dls-explain-box" }, [
+      el("span", { className: "tiny bold", text: explainText })
+    ]);
+    if (isLiveChase && activeInn) {
+      const diff = (activeInn.r || 0) - lastResult.parScore;
+      let statusLine = "";
+      if (diff > 0) statusLine = isBn ? `${team2Label} এখন (${activeInn.r}) পার স্কোর থেকে ${diff} রানে এগিয়ে।` : `${team2Label} (${activeInn.r}) is ${diff} runs ahead of Par.`;
+      else if (diff < 0) statusLine = isBn ? `${team2Label} এখন (${activeInn.r}) পার স্কোর থেকে ${Math.abs(diff)} রানে পিছিয়ে।` : `${team2Label} (${activeInn.r}) is ${Math.abs(diff)} runs behind Par.`;
+      else statusLine = isBn ? `${team2Label} এখন পার স্কোরে সমান সমান (${activeInn.r})!` : `${team2Label} is level with Par (${activeInn.r})!`;
+      summaryBox.appendChild(el("span", {
+        className: diff >= 0 ? "tiny bold accent-text" : "tiny bold danger-text",
+        text: statusLine
+      }));
+    }
+    resBox.appendChild(summaryBox);
+
+    resBox.appendChild(el("div", { className: "stack-xs", style: { marginTop: "4px" } }, [
+      el("span", {
+        className: "tiny muted bold",
+        text: isBn ? `ব্যাটিং রিসোর্স তুলনা (G50: ${lastResult.g50Used})` : `Resource Comparison (G50: ${lastResult.g50Used})`
+      }),
+      makeResBar(team1Label, lastResult.resourceTeam1Pct, true),
+      makeResBar(team2Label, lastResult.resourceTeam2Pct, false)
+    ]));
+  };
+
+  const renderScenarios = () => {
+    while (scenarioWrap.firstChild) scenarioWrap.removeChild(scenarioWrap.firstChild);
+    const items = [
+      ["second", isBn ? "২য় ইনিংসের আগে" : "2nd Inn Rain"],
+      ["mid", isBn ? "রান তাড়ার মাঝে" : "Mid-Chase Stop"],
+      ["first", isBn ? "১ম ইনিংসে ওভার কাটা" : "1st Inn Shortened"]
+    ];
+    items.forEach(([key, label]) => {
+      scenarioWrap.appendChild(el("button", {
+        type: "button",
+        className: scenario === key ? "chip active" : "chip",
+        text: label,
+        onClick: () => {
+          scenario = key;
+          renderScenarios();
+          updateScenarioCopy();
+          computeAndRender();
+        }
+      }));
+    });
+  };
+
+  const renderFmt = () => {
+    while (fmtWrap.firstChild) fmtWrap.removeChild(fmtWrap.firstChild);
+    ["T20I", "ODI"].forEach((code) => {
+      fmtWrap.appendChild(el("button", {
+        type: "button",
+        className: fmt === code ? "seg-opt active" : "seg-opt",
+        text: code === "ODI" ? "ODI (50 ov)" : "T20I (20 ov)",
+        onClick: () => {
+          fmt = code;
+          initOvers = code === "ODI" ? 50 : 20;
+          if (Number(t2OvIn.value || 0) > initOvers) t2OvIn.value = String(initOvers);
+          renderFmt();
+          computeAndRender();
+        }
+      }));
+    });
+  };
+
+  wktsRow.appendChild(el("div", { className: "stack-0", style: { flex: "1" } }, [
+    el("span", { className: "dls-stepper-label", text: isBn ? `ইতিমধ্যে পড়া উইকেট (${team2Label})` : `Wickets Lost Before Rain (${team2Label})` }),
+    el("span", { className: "tiny muted", text: isBn ? "উইকেট বেশি পড়লে পার স্কোর বেড়ে যায়" : "More wickets lost raises the DLS par score" })
+  ]));
+  wktsRow.appendChild(el("div", { className: "dls-stepper-controls" }, [
+    makeStepperBtn("−", "Decrease wickets", () => { if (t2Wkts > 0) { t2Wkts -= 1; computeAndRender(); } }),
+    wktsVal,
+    makeStepperBtn("+", "Increase wickets", () => { if (t2Wkts < 9) { t2Wkts += 1; computeAndRender(); } })
+  ]));
+
+  t1LostField.appendChild(field(
+    isBn ? "১ম ইনিংসে নষ্ট হওয়া ওভার" : "Overs Lost in 1st Innings",
+    t1LostIn
+  ));
+
+  [t1ScoreIn, t2OvIn, t1LostIn].forEach((inp) => inp.addEventListener("input", computeAndRender));
+  renderScenarios();
+  renderFmt();
+  updateScenarioCopy();
+  computeAndRender();
+
+  const body = el("div", { className: "match-form" }, [
+    isLivePrefilled
+      ? el("span", {
+        className: "tag tag-primary tag-pill",
+        style: { alignSelf: "flex-start" },
+        text: isBn ? "লাইভ ম্যাচ থেকে তথ্য নেওয়া হয়েছে" : "LIVE MATCH PRE-FILLED"
+      })
+      : el("p", {
+        className: "tiny muted",
+        style: { margin: 0 },
+        text: isBn ? "বৃষ্টিতে ওভার কমলে ৩টি সহজ ধাপে নতুন টার্গেট বের করুন।" : "Follow 3 simple steps to calculate the rain-adjusted target."
+      }),
+    el("div", { className: "stack-xs" }, [
+      el("span", { className: "field-label", text: isBn ? "কখন বৃষ্টি হয়েছে?" : "When did rain interrupt?" }),
+      scenarioWrap
+    ]),
+    makeStepCard(
+      "1",
+      isBn ? "ম্যাচ ও ১ম ইনিংস" : "Match & 1st Innings",
+      isBn ? "বৃষ্টির আগের নির্ধারিত ওভার এবং ১ম দলের মোট রান লিখুন" : "Enter the original overs and Team 1's total runs.",
+      [
+        fmtWrap,
+        el("div", { className: "dls-stepper-row" }, [
+          el("div", { className: "stack-0", style: { flex: "1" } }, [
+            el("span", { className: "dls-stepper-label", text: isBn ? "নির্ধারিত ওভার (বৃষ্টির আগে)" : "Scheduled Overs (before rain)" }),
+            el("span", { className: "tiny muted", text: isBn ? "ম্যাচটি মূলত কত ওভারের ছিল" : "Full match length per side" })
+          ]),
+          el("div", { className: "dls-stepper-controls" }, [
+            makeStepperBtn("−", "Decrease scheduled overs", () => {
+              if (initOvers > 5) {
+                initOvers -= 1;
+                if (Number(t2OvIn.value || 0) > initOvers) t2OvIn.value = String(initOvers);
+                computeAndRender();
+              }
+            }),
+            initOvVal,
+            makeStepperBtn("+", "Increase scheduled overs", () => {
+              if (initOvers < 50) { initOvers += 1; computeAndRender(); }
+            })
+          ])
+        ]),
+        field(isBn ? `${team1Label}-এর মোট রান (১ম ইনিংস)` : `${team1Label} Total Runs (1st Innings)`, t1ScoreIn)
+      ]
+    ),
+    makeStepCard(
+      "2",
+      isBn ? "বৃষ্টির বিরতি ও ওভার" : "Rain Interruption",
+      step2Sub,
+      [
+        el("div", { className: "dls-stepper-row" }, [
+          el("div", { className: "stack-0", style: { flex: "1" } }, [
+            el("span", { className: "dls-stepper-label", text: isBn ? `${team2Label}-এর নতুন মোট ওভার` : `${team2Label} Total Overs (after rain)` }),
+            el("span", { className: "tiny muted", text: isBn ? `সর্বোচ্চ ${initOvers} ওভার` : `Max ${initOvers} overs` })
+          ]),
+          el("div", { className: "dls-stepper-controls" }, [
+            makeStepperBtn("−", "Decrease Team 2 overs", () => {
+              const cur = Number(t2OvIn.value || initOvers);
+              const next = Math.max(1, cur - 1);
+              t2OvIn.value = next % 1 === 0 ? String(next) : next.toFixed(1);
+              computeAndRender();
+            }),
+            t2OvVal,
+            makeStepperBtn("+", "Increase Team 2 overs", () => {
+              const cur = Number(t2OvIn.value || initOvers);
+              const next = Math.min(initOvers, cur + 1);
+              t2OvIn.value = next % 1 === 0 ? String(next) : next.toFixed(1);
+              computeAndRender();
+            })
+          ])
+        ]),
+        field(isBn ? "দশমিক ওভার লিখুন (যেমন 14.3)" : "Exact Overs (e.g. 14.3)", t2OvIn),
+        wktsRow,
+        t1LostField
+      ]
+    ),
+    resBox
+  ]);
+
+  const footer = [
+    el("button", { type: "button", className: "btn btn-ghost", text: isBn ? "বন্ধ করুন" : (t?.close || "Close"), onClick: closeModal })
+  ];
+  if (isLivePrefilled && typeof onApply === "function") {
+    footer.push(el("button", {
+      type: "button",
+      className: "btn btn-primary",
+      text: isBn ? "ম্যাচে প্রয়োগ করুন" : "Apply Revised Target",
+      onClick: () => {
+        if (!lastResult) return;
+        const revisedWhole = Math.max(1, Math.min(50, Math.floor(cricketOversToDecimal(Number(t2OvIn.value || defOvers)))));
+        closeModal();
+        onApply({ revisedTarget: lastResult.revisedTarget, revisedOvers: revisedWhole });
+      }
+    }));
+  }
+  openModal(isBn ? "ডিএলএস বৃষ্টি টার্গেট" : "DLS Rain Target", body, footer, true);
+}
+
+export function openEditDeliveryModal({ ball, t, onSave }) {
+  let runsBat = Math.max(0, Number(ball.runsBat || 0));
+  let extraType = ball.extraType || "NONE";
+  let extraRuns = Math.max(0, Number(ball.extraRuns || 0));
+  let isWicket = Boolean(ball.wicket);
+  let wicketType = ball.wicketType || "CAUGHT";
+  const dismissedIn = el("input", { className: "input", value: ball.dismissedBatter || ball.batterName || "", placeholder: "Dismissed batter" });
+  const wrap = el("div", { className: "match-form" });
+
+  const render = () => {
+    while (wrap.firstChild) wrap.removeChild(wrap.firstChild);
+    wrap.appendChild(el("div", { className: "alert-strip info", style: { justifyContent: "flex-start" } }, [
+      el("span", { className: "tiny", text: `Ball ${ball.overNumber}.${ball.ballInOver} • ${ball.bowlerName} → ${ball.batterName}. Saving replays this innings cleanly.` })
+    ]));
+
+    wrap.appendChild(formSection("Extra Type", [
+      chipRow(
+        [
+          { id: "NONE", label: "Legal" },
+          { id: "WIDE", label: "Wide" },
+          { id: "NO_BALL", label: "No Ball" },
+          { id: "BYE", label: "Bye" },
+          { id: "LEG_BYE", label: "Leg Bye" },
+          { id: "PENALTY", label: "Penalty" }
+        ],
+        extraType,
+        (k) => {
+          extraType = k;
+          if (k === "WIDE" || k === "BYE" || k === "LEG_BYE" || k === "PENALTY") runsBat = 0;
+          if (k === "PENALTY") extraRuns = 5;
+          render();
+        },
+        (x) => x.label,
+        (x) => x.id
+      )
+    ]));
+
+    if (extraType === "NONE" || extraType === "NO_BALL") {
+      wrap.appendChild(formSection("Runs Off Bat", [
+        el("div", { className: "grid-3" }, [0, 1, 2, 3, 4, 6].map((n) => el("button", {
+          type: "button",
+          className: runsBat === n ? "chip chip-active chip-fill" : "chip chip-fill",
+          text: String(n),
+          onClick: () => { runsBat = n; render(); }
+        })))
+      ]));
+    }
+    if (extraType === "WIDE" || extraType === "BYE" || extraType === "LEG_BYE") {
+      wrap.appendChild(formSection("Extra Runs", [
+        el("div", { className: "grid-3" }, [0, 1, 2, 3, 4].map((n) => el("button", {
+          type: "button",
+          className: extraRuns === n ? "chip chip-active chip-fill" : "chip chip-fill",
+          text: String(n),
+          onClick: () => { extraRuns = n; render(); }
+        })))
+      ]));
+    }
+
+    const wktChk = el("input", {
+      type: "checkbox",
+      className: "switch",
+      checked: isWicket,
+      onChange: (e) => { isWicket = e.target.checked; render(); }
+    });
+    const wktChildren = [
+      el("label", { className: "toggle-row", style: { borderBottom: 0, paddingBottom: 0 } }, [
+        el("span", { className: "small", text: "Wicket on this ball" }),
+        wktChk
+      ])
+    ];
+    if (isWicket) {
+      const types = allowedWicketTypes(extraType, false);
+      if (!types.some((x) => x.id === wicketType)) wicketType = types[0]?.id || "CAUGHT";
+      wktChildren.push(chipRow(types, wicketType, (k) => { wicketType = k; render(); }, (x) => x.label, (x) => x.id));
+      wktChildren.push(field("Dismissed Batter", dismissedIn));
+    }
+    wrap.appendChild(formSection("Dismissal", wktChildren));
+  };
+  render();
+
+  openModal("Edit Delivery", wrap, [
+    el("button", { type: "button", className: "btn btn-ghost", text: t?.cancel || "Cancel", onClick: closeModal }),
+    el("button", {
+      type: "button",
+      className: "btn btn-primary",
+      text: "Save & Replay",
+      onClick: () => {
+        closeModal();
+        onSave?.({
+          runsBat: ["WIDE", "BYE", "LEG_BYE", "PENALTY"].includes(extraType) ? 0 : runsBat,
+          extraType,
+          extraRuns: extraType === "PENALTY" ? 5 : (extraType === "NONE" || extraType === "NO_BALL" ? 0 : extraRuns),
+          isWicket,
+          wicketType: isWicket ? wicketType : "",
+          dismissedBatterName: isWicket ? (dismissedIn.value.trim() || ball.batterName) : ""
+        });
+      }
+    })
+  ]);
+}
+
+export function openCreateTournamentModal({ onCreate }) {
+  let format = "T20I";
+  let doubleRoundRobin = false;
+  const nameIn = el("input", { type: "text", className: "input", placeholder: "e.g. Dhaka Premier Cup 2026" });
+  const oversIn = el("input", { type: "number", className: "input mono", min: "1", max: "200", value: "20" });
+  const maxBwlIn = el("input", { type: "number", className: "input mono", min: "1", max: "100", value: "4" });
+  const drsIn = el("input", { type: "number", className: "input mono", min: "0", max: "10", value: "2" });
+  const venueIn = el("input", { type: "text", className: "input", placeholder: "Stadium name" });
+  const errEl = el("div", { className: "alert-strip danger hidden", role: "alert" });
+
+  const drafts = [0, 1, 2, 3].map((i) => ({
+    id: `t_${Date.now().toString(36)}_${i}`,
+    name: "",
+    code: "",
+    colorHex: TEAM_COLOR_PALETTE[i % TEAM_COLOR_PALETTE.length]?.hex || "",
+    playersText: ""
+  }));
+
+  const fmtWrap = el("div", { className: "row-gap wrap" });
+  const countWrap = el("div", { className: "row-gap wrap" });
+  const teamsWrap = el("div", { className: "stack-sm" });
+  const rrToggle = el("input", { type: "checkbox", checked: false });
+  rrToggle.addEventListener("change", () => { doubleRoundRobin = rrToggle.checked; });
+
+  const setTeamCount = (target) => {
+    const safe = Math.max(2, Math.min(12, target));
+    while (drafts.length < safe) {
+      const idx = drafts.length;
+      drafts.push({
+        id: `t_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+        name: "",
+        code: "",
+        colorHex: TEAM_COLOR_PALETTE[idx % TEAM_COLOR_PALETTE.length]?.hex || "",
+        playersText: ""
+      });
+    }
+    while (drafts.length > safe) drafts.pop();
+    renderCounts();
+    renderTeams();
+  };
+
+  const renderFmt = () => {
+    while (fmtWrap.firstChild) fmtWrap.removeChild(fmtWrap.firstChild);
+    [["T20I", "T20I", 20, 4], ["ODI", "ODI", 50, 10], ["CUSTOM", "Custom", 10, 2]].forEach(([code, label, ov, mb]) => {
+      fmtWrap.appendChild(el("button", {
+        type: "button",
+        className: format === code ? "chip active" : "chip",
+        text: label,
+        onClick: () => {
+          format = code;
+          oversIn.value = String(ov);
+          maxBwlIn.value = String(mb);
+          renderFmt();
+        }
+      }));
+    });
+  };
+
+  const renderCounts = () => {
+    while (countWrap.firstChild) countWrap.removeChild(countWrap.firstChild);
+    [2, 3, 4, 5, 6, 8].forEach((n) => {
+      countWrap.appendChild(el("button", {
+        type: "button",
+        className: drafts.length === n ? "chip active" : "chip",
+        text: `${n} Teams`,
+        onClick: () => setTeamCount(n)
+      }));
+    });
+  };
+
+  const renderTeams = () => {
+    while (teamsWrap.firstChild) teamsWrap.removeChild(teamsWrap.firstChild);
+    drafts.forEach((d, idx) => {
+      const tName = el("input", { type: "text", className: "input", value: d.name, placeholder: "Team Name *" });
+      tName.addEventListener("input", () => { d.name = tName.value; errEl.classList.add("hidden"); });
+      const tCode = el("input", { type: "text", className: "input mono", value: d.code, maxlength: 5, placeholder: "Code" });
+      tCode.addEventListener("input", () => { d.code = tCode.value.toUpperCase(); tCode.value = d.code; });
+      const tPlayers = el("textarea", {
+        className: "input",
+        rows: 2,
+        value: d.playersText,
+        placeholder: "Players (comma-separated)"
+      });
+      tPlayers.addEventListener("input", () => { d.playersText = tPlayers.value; });
+
+      const swatches = el("div", { className: "color-swatches" });
+      TEAM_COLOR_PALETTE.forEach((opt) => {
+        swatches.appendChild(el("button", {
+          type: "button",
+          className: d.colorHex === opt.hex ? "color-swatch active" : "color-swatch",
+          "aria-label": opt.name,
+          style: { background: opt.hex },
+          onClick: () => { d.colorHex = d.colorHex === opt.hex ? "" : opt.hex; renderTeams(); }
+        }));
+      });
+
+      const header = el("div", { className: "row-between" }, [
+        el("strong", { className: "tiny accent-text", text: `TEAM ${idx + 1}` }),
+        drafts.length > 2
+          ? el("button", {
+            type: "button",
+            className: "icon-btn",
+            "aria-label": `Remove team ${idx + 1}`,
+            onClick: () => { drafts.splice(idx, 1); renderCounts(); renderTeams(); }
+          }, [svgIcon("trash", 15)])
+          : null
+      ]);
+
+      teamsWrap.appendChild(el("div", { className: "tn-team-card" }, [
+        header,
+        el("div", { className: "grid-2" }, [tName, tCode]),
+        tPlayers,
+        swatches
+      ]));
+    });
+  };
+
+  renderFmt();
+  renderCounts();
+  renderTeams();
+
+  const body = el("div", { className: "match-form" }, [
+    field("Tournament Name *", nameIn),
+    formSection("Format & Rules", [
+      fmtWrap,
+      el("div", { className: "grid-3" }, [
+        field("Overs", oversIn),
+        field("Max/Bowler", maxBwlIn),
+        field("DRS", drsIn)
+      ]),
+      field("Default Venue", venueIn),
+      el("label", { className: "row-between tn-toggle-row" }, [
+        el("div", { className: "stack-0" }, [
+          el("span", { className: "dls-stepper-label", text: "Double Round-Robin" }),
+          el("span", { className: "tiny muted", text: "Each team plays every other team twice" })
+        ]),
+        rrToggle
+      ])
+    ]),
+    formSection("Teams & Players", [
+      el("div", { className: "row-between" }, [
+        countWrap,
+        el("button", {
+          type: "button",
+          className: "btn btn-sm btn-tonal",
+          text: "+ Team",
+          onClick: () => setTeamCount(drafts.length + 1)
+        })
+      ]),
+      teamsWrap
+    ]),
+    errEl
+  ]);
+
+  openModal("Create Tournament", body, [
+    el("button", { type: "button", className: "btn btn-ghost", text: "Cancel", onClick: closeModal }),
+    el("button", {
+      type: "button",
+      className: "btn btn-primary",
+      text: "Start Tournament",
+      onClick: () => {
+        const cleanName = nameIn.value.trim();
+        const builtTeams = drafts.map((d) => {
+          const nm = String(d.name || "").trim();
+          if (!nm) return null;
+          const players = [...new Set(String(d.playersText || "").split(/[,\n]+/).map((p) => p.trim()).filter(Boolean))];
+          return {
+            id: d.id,
+            name: nm,
+            code: String(d.code || makeCode(nm, "TM")).trim().toUpperCase().slice(0, 6),
+            colorHex: d.colorHex || "",
+            players
+          };
+        }).filter(Boolean);
+
+        if (!cleanName) {
+          errEl.textContent = "Please enter a tournament name.";
+          errEl.classList.remove("hidden");
+          return;
+        }
+        if (builtTeams.length < 2) {
+          errEl.textContent = "Please enter at least 2 team names.";
+          errEl.classList.remove("hidden");
+          return;
+        }
+        closeModal();
+        onCreate?.({
+          name: cleanName,
+          format,
+          totalOvers: Math.max(1, Math.min(200, Math.floor(Number(oversIn.value || 20)))),
+          maxOversPerBowler: Math.max(1, Math.min(100, Math.floor(Number(maxBwlIn.value || 4)))),
+          venue: venueIn.value.trim() || "Stadium",
+          drsPerTeam: Math.max(0, Math.min(10, Math.floor(Number(drsIn.value || 2)))),
+          doubleRoundRobin,
+          teams: builtTeams
+        });
+      }
+    })
+  ], true);
+}
+
+export function openTournamentHubModal({
+  tournament, allMatches, onSaveTournament, onDeleteTournament, onStartFixture, onOpenMatch
+}) {
+  let activeTab = "fixtures"; // fixtures | points | teams
+  let current = { ...tournament };
+
+  const tabBar = el("div", { className: "seg-3" });
+  const content = el("div", { className: "stack-sm" });
+  const byId = new Map((allMatches || []).map((m) => [m.id, m]));
+  const teamById = (id) => (current.teams || []).find((tm) => tm.id === id);
+
+  const openAddFixtureInline = () => {
+    if ((current.teams || []).length < 2) return;
+    let aId = current.teams[0].id;
+    let bId = current.teams[1].id;
+    const roundIn = el("input", { type: "text", className: "input", value: "Final" });
+    const aSel = el("select", { className: "input" }, current.teams.map((tm) => el("option", { value: tm.id, text: `${tm.name} (${tm.code})` })));
+    const bSel = el("select", { className: "input" }, current.teams.map((tm, i) => el("option", { value: tm.id, text: `${tm.name} (${tm.code})`, selected: i === 1 })));
+    aSel.addEventListener("change", () => { aId = aSel.value; });
+    bSel.addEventListener("change", () => { bId = bSel.value; });
+
+    openModal("Add Fixture", el("div", { className: "match-form" }, [
+      field("Round Label", roundIn),
+      field("Team A", aSel),
+      field("Team B", bSel)
+    ]), [
+      el("button", { type: "button", className: "btn btn-ghost", text: "Cancel", onClick: () => openTournamentHubModal({ tournament: current, allMatches, onSaveTournament, onDeleteTournament, onStartFixture, onOpenMatch }) }),
+      el("button", {
+        type: "button",
+        className: "btn btn-primary",
+        text: "Add",
+        onClick: async () => {
+          if (aId === bId) return;
+          const nextNum = Math.max(0, ...(current.fixtures || []).map((f) => Number(f.matchNumber || 0))) + 1;
+          current = {
+            ...current,
+            fixtures: [...(current.fixtures || []), {
+              id: `fx_${nextNum}_${Date.now().toString(36).slice(-4)}`,
+              roundLabel: roundIn.value.trim() || "Knockout",
+              matchNumber: nextNum,
+              teamAId: aId,
+              teamBId: bId,
+              matchId: ""
+            }]
+          };
+          await onSaveTournament?.(current);
+          openTournamentHubModal({ tournament: current, allMatches, onSaveTournament, onDeleteTournament, onStartFixture, onOpenMatch });
+        }
+      })
+    ]);
+  };
+
+  const renderContent = () => {
+    while (content.firstChild) content.removeChild(content.firstChild);
+    const standings = computeTournamentStandings(current, allMatches);
+
+    if (activeTab === "fixtures") {
+      content.appendChild(el("div", { className: "row-between" }, [
+        el("span", { className: "tiny muted bold", text: `${standings.completedMatches} / ${standings.totalMatches} COMPLETED` }),
+        el("button", { type: "button", className: "btn btn-sm btn-tonal", text: "+ Add Knockout", onClick: openAddFixtureInline })
+      ]));
+      (current.fixtures || []).forEach((fx) => {
+        const tA = teamById(fx.teamAId);
+        const tB = teamById(fx.teamBId);
+        const lm = fx.matchId ? byId.get(fx.matchId) : null;
+        let subLine = `${current.format} • ${current.totalOvers} ov`;
+        if (lm) {
+          if (lm.status === "COMPLETED") subLine = lm.resultText || "Completed";
+          else {
+            const snap = JSON.parse(lm.snapshotJson || "{}");
+            const inn = snap?.innings2 || snap?.innings1;
+            subLine = inn ? `${inn.bc || ""} ${inn.r || 0}/${inn.w || 0} (${oversText(inn.lb || 0)})` : "LIVE";
+          }
+        }
+        content.appendChild(el("div", { className: "tn-fixture-card" }, [
+          el("div", { className: "stack-0", style: { flex: "1", minWidth: 0 } }, [
+            el("span", { className: "tiny muted", text: `M${fx.matchNumber} • ${fx.roundLabel}` }),
+            el("strong", { text: `${tA?.code || "TBA"} vs ${tB?.code || "TBA"}` }),
+            el("span", { className: lm ? "tiny accent-text" : "tiny muted", text: subLine })
+          ]),
+          lm
+            ? el("button", {
+              type: "button",
+              className: "btn btn-sm btn-tonal",
+              text: lm.status === "COMPLETED" ? "Summary" : "Score Live",
+              onClick: () => { closeModal(); onOpenMatch?.(lm.id); }
+            })
+            : (tA && tB
+              ? el("button", {
+                type: "button",
+                className: "btn btn-sm btn-primary",
+                text: "Start",
+                onClick: () => { closeModal(); onStartFixture?.(current, fx); }
+              })
+              : null)
+        ]));
+      });
+    } else if (activeTab === "points") {
+      content.appendChild(el("span", { className: "tiny muted", text: "2 pts Win • 1 pt Tie / No Result • ICC NRR" }));
+      const table = el("table", { className: "data-table standings-table" }, [
+        el("thead", {}, [
+          el("tr", {}, [
+            el("th", { text: "Team" }),
+            el("th", { text: "P", className: "num" }),
+            el("th", { text: "W", className: "num" }),
+            el("th", { text: "L", className: "num" }),
+            el("th", { text: "Pts", className: "num" }),
+            el("th", { text: "NRR", className: "num" })
+          ])
+        ]),
+        el("tbody", {}, standings.rows.map((r, i) => el("tr", {}, [
+          el("td", {}, [el("strong", { text: `${i + 1}. ${r.teamCode}` })]),
+          el("td", { className: "num mono", text: String(r.played) }),
+          el("td", { className: "num mono", text: String(r.won) }),
+          el("td", { className: "num mono", text: String(r.lost) }),
+          el("td", { className: "num mono accent-text", text: String(r.points) }),
+          el("td", {
+            className: r.netRunRate >= 0 ? "num mono accent-text" : "num mono danger-text",
+            text: `${r.netRunRate >= 0 ? "+" : ""}${r.netRunRate.toFixed(3)}`
+          })
+        ])))
+      ]);
+      content.appendChild(el("div", { className: "table-wrap" }, [table]));
+    } else {
+      (current.teams || []).forEach((tm) => {
+        const addIn = el("input", { type: "text", className: "input", placeholder: "Add player name" });
+        const addBtn = el("button", {
+          type: "button",
+          className: "btn btn-sm btn-primary",
+          text: "Add",
+          onClick: async () => {
+            const p = addIn.value.trim();
+            if (!p) return;
+            current = {
+              ...current,
+              teams: current.teams.map((x) => x.id === tm.id ? { ...x, players: [...new Set([...(x.players || []), p])] } : x)
+            };
+            await onSaveTournament?.(current);
+            renderContent();
+          }
+        });
+        const pList = el("div", { className: "stack-xs" }, (tm.players || []).map((p) =>
+          el("div", { className: "row-between" }, [
+            el("span", { className: "tiny", text: p }),
+            el("button", {
+              type: "button",
+              className: "icon-btn",
+              "aria-label": `Remove ${p}`,
+              onClick: async () => {
+                current = {
+                  ...current,
+                  teams: current.teams.map((x) => x.id === tm.id ? { ...x, players: (x.players || []).filter((n) => n !== p) } : x)
+                };
+                await onSaveTournament?.(current);
+                renderContent();
+              }
+            }, [svgIcon("close", 14)])
+          ])
+        ));
+        content.appendChild(el("div", { className: "tn-team-card" }, [
+          el("div", { className: "row-between" }, [
+            el("div", { className: "row-gap" }, [
+              el("span", { className: "team-dot", style: { background: tm.colorHex || "var(--primary)" } }),
+              el("strong", { text: `${tm.name} (${tm.code})` })
+            ]),
+            el("span", { className: "tiny muted mono", text: `${(tm.players || []).length} players` })
+          ]),
+          (tm.players || []).length ? pList : el("span", { className: "tiny muted", text: "No players added yet." }),
+          el("div", { className: "row-gap" }, [
+            el("div", { style: { flex: "1" } }, [addIn]),
+            addBtn
+          ])
+        ]));
+      });
+    }
+  };
+
+  const renderTabs = () => {
+    while (tabBar.firstChild) tabBar.removeChild(tabBar.firstChild);
+    [["fixtures", "Fixtures"], ["points", "Points Table"], ["teams", "Teams"]].forEach(([k, label]) => {
+      tabBar.appendChild(el("button", {
+        type: "button",
+        className: activeTab === k ? "seg-opt active" : "seg-opt",
+        text: label,
+        onClick: () => { activeTab = k; renderTabs(); renderContent(); }
+      }));
+    });
+  };
+
+  renderTabs();
+  renderContent();
+
+  const body = el("div", { className: "stack-sm" }, [
+    el("span", {
+      className: "tiny muted",
+      text: `${current.format} • ${current.totalOvers} ov • ${(current.teams || []).length} teams • ${current.venue || "Stadium"}`
+    }),
+    tabBar,
+    content
+  ]);
+
+  openModal(current.name, body, [
+    el("button", {
+      type: "button",
+      className: "btn btn-ghost danger-text",
+      text: "Delete",
+      onClick: () => {
+        openConfirmModal({
+          title: "Delete Tournament?",
+          message: `Delete "${current.name}" schedule and team list? Existing match scorecards remain safe.`,
+          confirmLabel: "Delete",
+          danger: true,
+          onConfirm: () => { onDeleteTournament?.(current.id); }
+        });
+      }
+    }),
+    el("button", { type: "button", className: "btn btn-primary", text: "Done", onClick: closeModal })
+  ], true);
+}
+
+export function openStartFixtureModal({ tournament, fixture, onStart }) {
+  const tA = (tournament.teams || []).find((x) => x.id === fixture.teamAId);
+  const tB = (tournament.teams || []).find((x) => x.id === fixture.teamBId);
+  if (!tA || !tB) return;
+
+  let tossSide = "A";
+  let tossDecision = "BAT";
+  const o1In = el("input", { type: "text", className: "input", placeholder: "Striker" });
+  const o2In = el("input", { type: "text", className: "input", placeholder: "Non-striker" });
+  const bwlIn = el("input", { type: "text", className: "input", placeholder: "Opening Bowler" });
+  const pitchIn = el("input", { type: "text", className: "input", placeholder: "Pitch (optional)" });
+  const umpIn = el("input", { type: "text", className: "input", placeholder: "Umpires (optional)" });
+
+  const tossWrap = el("div", { className: "seg-2" });
+  const decWrap = el("div", { className: "seg-2" });
+  const batChips = el("div", { className: "row-gap wrap" });
+  const bowlChips = el("div", { className: "row-gap wrap" });
+
+  const renderControls = () => {
+    const batFirstA = (tossSide === "A" && tossDecision === "BAT") || (tossSide === "B" && tossDecision === "BOWL");
+    const batSq = batFirstA ? (tA.players || []) : (tB.players || []);
+    const bwlSq = batFirstA ? (tB.players || []) : (tA.players || []);
+
+    while (tossWrap.firstChild) tossWrap.removeChild(tossWrap.firstChild);
+    [["A", tA.code], ["B", tB.code]].forEach(([k, label]) => {
+      tossWrap.appendChild(el("button", { type: "button", className: tossSide === k ? "seg-opt active" : "seg-opt", text: label, onClick: () => { tossSide = k; renderControls(); } }));
+    });
+    while (decWrap.firstChild) decWrap.removeChild(decWrap.firstChild);
+    [["BAT", "Bat First"], ["BOWL", "Bowl First"]].forEach(([k, label]) => {
+      decWrap.appendChild(el("button", { type: "button", className: tossDecision === k ? "seg-opt active" : "seg-opt", text: label, onClick: () => { tossDecision = k; renderControls(); } }));
+    });
+    while (batChips.firstChild) batChips.removeChild(batChips.firstChild);
+    batSq.forEach((p) => {
+      batChips.appendChild(el("button", {
+        type: "button",
+        className: (o1In.value === p || o2In.value === p) ? "chip active" : "chip",
+        text: p,
+        onClick: () => {
+          if (o1In.value === p) o1In.value = "";
+          else if (o2In.value === p) o2In.value = "";
+          else if (!o1In.value) o1In.value = p;
+          else if (!o2In.value) o2In.value = p;
+          else o1In.value = p;
+          renderControls();
+        }
+      }));
+    });
+    while (bowlChips.firstChild) bowlChips.removeChild(bowlChips.firstChild);
+    [...bwlSq].reverse().forEach((p) => {
+      bowlChips.appendChild(el("button", {
+        type: "button",
+        className: bwlIn.value === p ? "chip active" : "chip",
+        text: p,
+        onClick: () => { bwlIn.value = p; renderControls(); }
+      }));
+    });
+  };
+  renderControls();
+
+  const body = el("div", { className: "match-form" }, [
+    el("p", {
+      className: "tiny muted",
+      style: { margin: 0 },
+      text: `${tournament.name} • M${fixture.matchNumber} (${fixture.roundLabel}) • ${tournament.format} • ${tournament.totalOvers} ov • ${tournament.venue || "Stadium"}`
+    }),
+    field("Toss Winner", tossWrap),
+    field("Decision", decWrap),
+    batChips,
+    field("Striker", o1In),
+    field("Non-striker", o2In),
+    bowlChips,
+    field("Opening Bowler", bwlIn),
+    field("Pitch (optional)", pitchIn),
+    field("Umpires (optional)", umpIn)
+  ]);
+
+  openModal(`${tA.code} vs ${tB.code}`, body, [
+    el("button", { type: "button", className: "btn btn-ghost", text: "Cancel", onClick: closeModal }),
+    el("button", {
+      type: "button",
+      className: "btn btn-primary",
+      text: "Start Match",
+      onClick: () => {
+        closeModal();
+        onStart?.({
+          tossWinner: tossSide === "A" ? tA.name : tB.name,
+          tossDecision,
+          opener1: o1In.value.trim(),
+          opener2: o2In.value.trim(),
+          openingBowler: bwlIn.value.trim(),
+          pitch: pitchIn.value.trim() || "Balanced Track",
+          umpires: umpIn.value.trim()
+        });
+      }
+    })
+  ]);
+}
+
+
 

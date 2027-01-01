@@ -207,8 +207,12 @@ fun WinProbabilityBar(
     battingCode: String,
     bowlingCode: String,
     battingProbability: Float,
+    battingColor: Color? = null,
+    bowlingColor: Color? = null,
     modifier: Modifier = Modifier
 ) {
+    val batAccent = battingColor ?: PitchEmerald
+    val bowlAccent = bowlingColor ?: BroadcastGold
     val animatedProb by animateFloatAsState(
         targetValue = battingProbability.coerceIn(0.03f, 0.97f),
         animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
@@ -226,7 +230,7 @@ fun WinProbabilityBar(
             Text(
                 text = "$battingCode $batPct%",
                 style = MaterialTheme.typography.labelMedium,
-                color = PitchEmerald,
+                color = batAccent,
                 fontWeight = FontWeight.Bold
             )
             val strings = LocalAppStrings.current
@@ -238,7 +242,7 @@ fun WinProbabilityBar(
             Text(
                 text = "$bowlPct% $bowlingCode",
                 style = MaterialTheme.typography.labelMedium,
-                color = BroadcastGold,
+                color = bowlAccent,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -253,13 +257,13 @@ fun WinProbabilityBar(
                 modifier = Modifier
                     .fillMaxHeight()
                     .weight(animatedProb.coerceAtLeast(0.01f))
-                    .background(PitchEmerald)
+                    .background(batAccent)
             )
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
                     .weight((1f - animatedProb).coerceAtLeast(0.01f))
-                    .background(BroadcastGold)
+                    .background(bowlAccent)
             )
         }
     }

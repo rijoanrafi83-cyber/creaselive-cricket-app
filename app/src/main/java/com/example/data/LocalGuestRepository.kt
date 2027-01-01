@@ -5,12 +5,14 @@ import com.example.data.model.BallEvent
 import com.example.data.model.BattingStyle
 import com.example.data.model.BowlingStyle
 import com.example.data.model.CricketMatch
+import com.example.data.model.CricketTournament
 import com.example.data.model.MatchFormat
 import com.example.data.model.MatchSnapshot
 import com.example.data.model.MatchSnapshotCodec
 import com.example.data.model.MatchStatus
 import com.example.data.model.PlayerRole
 import com.example.data.model.TossDecision
+import com.example.data.model.TournamentCodec
 import com.example.data.model.UserProfile
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.CompletableDeferred
@@ -48,6 +50,7 @@ class LocalGuestRepository(context: Context) : CricketDataSource {
 
     private val profileFlow = MutableStateFlow<UserProfile?>(null)
     private val matchesFlow = MutableStateFlow<List<CricketMatch>>(emptyList())
+    private val tournamentsFlow = MutableStateFlow<List<CricketTournament>>(emptyList())
     private val ballsMapFlow = MutableStateFlow<Map<String, List<BallEvent>>>(emptyMap())
     private val updatedAtMap = mutableMapOf<String, Long>()
 
@@ -339,6 +342,84 @@ class LocalGuestRepository(context: Context) : CricketDataSource {
         Result.success(Unit)
     }
 
+    override suspend fun replaceMatchAndBalls(
+        matchId: String,
+        snapshot: MatchSnapshot,
+        status: MatchStatus,
+        target: Int,
+        resultText: String,
+        updatedBalls: List<BallEvent>
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        loadComplete.await()
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            val i1 = snapshot.innings1
+            val i2 = snapshot.innings2
+            updatedAtMap[matchId] = now
+            matchesFlow.value = matchesFlow.value.map { m ->
+                if (m.id == matchId) {
+                    m.copy(
+                        status = status.name,
+                        currentInnings = snapshot.activeInningsNumber.toLong(),
+                        innings1Score = i1.runs.toLong(),
+                        innings1Wickets = i1.wickets.toLong(),
+                        innings1Balls = i1.legalBalls.toLong(),
+                        innings1Team = i1.battingTeam.take(60),
+                        innings2Score = (i2?.runs ?: 0).toLong(),
+                        innings2Wickets = (i2?.wickets ?: 0).toLong(),
+                        innings2Balls = (i2?.legalBalls ?: 0).toLong(),
+                        innings2Team = (i2?.battingTeam ?: i1.bowlingTeam).take(60),
+                        target = target.toLong(),
+                        resultText = resultText.take(200),
+                        snapshotJson = MatchSnapshotCodec.encode(snapshot),
+                        updatedAt = Timestamp(Date(now))
+                    )
+                } else m
+            }.sortedByDescending { updatedAtMap[it.id] ?: 0L }
+            val sortedDesc = updatedBalls
+                .map { it.copy(userId = GUEST_USER_ID) }
+                .sortedByDescending { it.sequence }
+            ballsMapFlow.value = ballsMapFlow.value + (matchId to sortedDesc)
+            saveToDisk()
+        }
+        Result.success(Unit)
+    }
+
+    override suspend fun fetchBallsForMatch(matchId: String): List<BallEvent> = withContext(Dispatchers.IO) {
+        loadComplete.await()
+        ballsMapFlow.value[matchId].orEmpty().sortedBy { it.sequence }
+    }
+
+    override suspend fun importBackupData(
+        matches: List<CricketMatch>,
+        ballsByMatchId: Map<String, List<BallEvent>>,
+        profile: UserProfile?
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        loadComplete.await()
+        val now = System.currentTimeMillis()
+        var count = 0
+        synchronized(lock) {
+            val byId = matchesFlow.value.associateBy { it.id }.toMutableMap()
+            val ballsMut = ballsMapFlow.value.toMutableMap()
+            matches.forEachIndexed { idx, m ->
+                val safeId = m.id.ifBlank { "bk_${now}_$idx" }
+                updatedAtMap[safeId] = now + idx
+                byId[safeId] = m.copy(id = safeId, userId = GUEST_USER_ID, updatedAt = Timestamp(Date(now + idx)))
+                ballsByMatchId[m.id]?.let { list ->
+                    ballsMut[safeId] = list.map { it.copy(userId = GUEST_USER_ID) }.sortedByDescending { it.sequence }
+                }
+                count++
+            }
+            matchesFlow.value = byId.values.sortedByDescending { updatedAtMap[it.id] ?: 0L }
+            ballsMapFlow.value = ballsMut
+            if (profile != null) {
+                profileFlow.value = profile.copy(id = GUEST_USER_ID, userId = GUEST_USER_ID)
+            }
+            saveToDisk()
+        }
+        Result.success(count)
+    }
+
     override suspend fun updateStreamUrl(matchId: String, streamUrl: String): Result<Unit> = withContext(Dispatchers.IO) {
         loadComplete.await()
         val now = System.currentTimeMillis()
@@ -358,6 +439,37 @@ class LocalGuestRepository(context: Context) : CricketDataSource {
             updatedAtMap.remove(matchId)
             matchesFlow.value = matchesFlow.value.filterNot { it.id == matchId }
             ballsMapFlow.value = ballsMapFlow.value - matchId
+            saveToDisk()
+        }
+        Result.success(Unit)
+    }
+
+    override fun observeTournaments(userId: String): Flow<List<CricketTournament>> = tournamentsFlow
+
+    override suspend fun saveTournament(tournament: CricketTournament): Result<String> = withContext(Dispatchers.IO) {
+        loadComplete.await()
+        val now = System.currentTimeMillis()
+        val safeId = tournament.id.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(100)
+            .ifBlank { "tn_${UUID.randomUUID().toString().replace("-", "").take(14)}" }
+        val clean = tournament.copy(
+            id = safeId,
+            userId = GUEST_USER_ID,
+            name = tournament.name.trim().ifBlank { "Tournament" }.take(80),
+            venue = tournament.venue.trim().ifBlank { "Stadium" }.take(120),
+            updatedAtMillis = now
+        )
+        synchronized(lock) {
+            tournamentsFlow.value = (listOf(clean) + tournamentsFlow.value.filterNot { it.id == safeId })
+                .sortedByDescending { it.updatedAtMillis }
+            saveToDisk()
+        }
+        Result.success(safeId)
+    }
+
+    override suspend fun deleteTournament(tournamentId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        loadComplete.await()
+        synchronized(lock) {
+            tournamentsFlow.value = tournamentsFlow.value.filterNot { it.id == tournamentId }
             saveToDisk()
         }
         Result.success(Unit)
@@ -450,6 +562,7 @@ class LocalGuestRepository(context: Context) : CricketDataSource {
                 ballsObj.put(matchId, arr)
             }
             root.put("balls", ballsObj)
+            root.put("tournamentsJson", TournamentCodec.encodeTournamentList(tournamentsFlow.value))
             val bytes = root.toString().toByteArray(Charsets.UTF_8)
             FileOutputStream(tempFile).use { fos ->
                 fos.write(bytes)
@@ -590,12 +703,14 @@ class LocalGuestRepository(context: Context) : CricketDataSource {
                     loadedBalls[matchId] = list.sortedByDescending { it.sequence }
                 }
             }
+            val loadedTournaments = TournamentCodec.decodeTournamentList(root.optString("tournamentsJson", ""))
             synchronized(lock) {
                 if (loadedProfile != null) profileFlow.value = loadedProfile
                 updatedAtMap.clear()
                 updatedAtMap.putAll(loadedUpdatedAt)
                 matchesFlow.value = loadedMatches.sortedByDescending { updatedAtMap[it.id] ?: 0L }
                 ballsMapFlow.value = loadedBalls
+                tournamentsFlow.value = loadedTournaments.sortedByDescending { it.updatedAtMillis }
             }
             true
         } catch (_: Exception) {

@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -87,7 +88,10 @@ fun NewMatchDialog(
         teamASquad: List<String>,
         teamBSquad: List<String>,
         pitchCondition: String,
-        umpires: String
+        umpires: String,
+        seriesName: String,
+        teamAColorHex: String,
+        teamBColorHex: String
     ) -> Unit
 ) {
     var format by remember { mutableStateOf(MatchFormat.T20I) }
@@ -96,6 +100,8 @@ fun NewMatchDialog(
     var teamB by remember { mutableStateOf("") }
     var teamBCode by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
+    var teamAColorHex by remember { mutableStateOf("") }
+    var teamBColorHex by remember { mutableStateOf("") }
     var venue by remember { mutableStateOf("") }
     var pitchCondition by remember { mutableStateOf("") }
     var umpires by remember { mutableStateOf("") }
@@ -376,6 +382,48 @@ fun NewMatchDialog(
                     }
                 }
                 OutlinedTextField(value = bowler, onValueChange = { bowler = it }, label = { Text(dialogs.openingBowlerLabel) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("Team A color (optional)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    com.example.data.model.TeamColorOption.PALETTE.forEach { opt ->
+                        val parsed = com.example.domain.DlsAndSeries.parseColorHexOrNull(opt.hex) ?: 0xFF0F6E56L
+                        val selected = teamAColorHex.equals(opt.hex, ignoreCase = true)
+                        FilterChip(
+                            selected = selected,
+                            onClick = { teamAColorHex = if (selected) "" else opt.hex },
+                            label = {
+                                androidx.compose.foundation.layout.Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .background(androidx.compose.ui.graphics.Color(parsed), androidx.compose.foundation.shape.CircleShape)
+                                )
+                            }
+                        )
+                    }
+                }
+                Text("Team B color (optional)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    com.example.data.model.TeamColorOption.PALETTE.forEach { opt ->
+                        val parsed = com.example.domain.DlsAndSeries.parseColorHexOrNull(opt.hex) ?: 0xFF1D4ED8L
+                        val selected = teamBColorHex.equals(opt.hex, ignoreCase = true)
+                        FilterChip(
+                            selected = selected,
+                            onClick = { teamBColorHex = if (selected) "" else opt.hex },
+                            label = {
+                                androidx.compose.foundation.layout.Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .background(androidx.compose.ui.graphics.Color(parsed), androidx.compose.foundation.shape.CircleShape)
+                                )
+                            }
+                        )
+                    }
+                }
                 OutlinedTextField(value = streamUrl, onValueChange = { streamUrl = it }, label = { Text(dialogs.liveStreamUrlLabel) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
         },
@@ -398,7 +446,8 @@ fun NewMatchDialog(
                     onCreate(
                         effectiveTitle, format, effectiveVenue, cleanTeamA, cleanCodeA, cleanTeamB, cleanCodeB,
                         overs, maxB, winner, tossDecision, opener1.trim(), opener2.trim(), bowler.trim(), streamUrl.trim(),
-                        teamASquad, teamBSquad, effectivePitch, umpires.trim()
+                        teamASquad, teamBSquad, effectivePitch, umpires.trim(),
+                        "", teamAColorHex, teamBColorHex
                     )
                 },
                 modifier = Modifier.testTag("confirm_create_match_button")

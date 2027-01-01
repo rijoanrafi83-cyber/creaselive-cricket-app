@@ -293,6 +293,7 @@ private fun AuthenticatedAppShell(
     val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
     val selectedMatchId by viewModel.selectedMatchId.collectAsStateWithLifecycle()
     val matchesState by viewModel.matchesState.collectAsStateWithLifecycle()
+    val tournamentsState by viewModel.tournamentsState.collectAsStateWithLifecycle()
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
     val ballsState by viewModel.activeMatchBallsState.collectAsStateWithLifecycle()
     val prefs by viewModel.appPreferences.collectAsStateWithLifecycle()
@@ -307,6 +308,19 @@ private fun AuthenticatedAppShell(
     LaunchedEffect(viewModel) {
         viewModel.snackbarMessage.collect { msg ->
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.undoSnackbarEvents.collect { msg ->
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val res = snackbarHostState.showSnackbar(
+                message = msg,
+                actionLabel = "UNDO",
+                duration = androidx.compose.material3.SnackbarDuration.Short
+            )
+            if (res == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                viewModel.undoLastBall()
+            }
         }
     }
 
@@ -400,13 +414,18 @@ private fun AuthenticatedAppShell(
                     when (activeTab) {
                         AppTab.MATCHES -> MatchesScreen(
                             matchesState = matchesState,
+                            tournamentsState = tournamentsState,
                             selectedMatchId = selectedMatchId,
                             isGuestMode = isGuest,
                             onSignInWithGoogle = triggerInAppGoogleSignIn,
                             onSelectMatch = { id -> viewModel.selectMatch(id, navigateToScore = true) },
                             onNewMatchClick = { showNewMatchDialog = true },
                             onDeleteMatch = viewModel::deleteMatch,
-                            onOpenRules = { showRulesDialog = true }
+                            onOpenRules = { showRulesDialog = true },
+                            onCreateTournament = viewModel::createTournament,
+                            onSaveTournament = viewModel::saveTournament,
+                            onDeleteTournament = viewModel::deleteTournament,
+                            onStartFixtureMatch = viewModel::startTournamentFixtureMatch
                         )
 
                         AppTab.SCORE -> LiveScoreScreen(
@@ -426,13 +445,15 @@ private fun AuthenticatedAppShell(
                             onStartSecondInnings = viewModel::startSecondInnings,
                             onStartSuperOver = viewModel::startSuperOver,
                             onUpdateSquads = viewModel::updateSquads,
+                            onApplyDlsTarget = viewModel::applyDlsTarget,
                             onNewMatchClick = { showNewMatchDialog = true }
                         )
 
                         AppTab.COMMENTARY -> CommentaryScreen(
                             match = activeMatch,
                             ballsState = ballsState,
-                            onSpeakCommentary = viewModel::speakCommentaryText
+                            onSpeakCommentary = viewModel::speakCommentaryText,
+                            onEditDelivery = viewModel::editPastDelivery
                         )
 
                         AppTab.STREAM -> StreamScreen(
@@ -467,7 +488,9 @@ private fun AuthenticatedAppShell(
                                 } else {
                                     signOutUser(credentialManager, scope)
                                 }
-                            }
+                            },
+                            onExportBackup = viewModel::exportBackupJson,
+                            onImportBackup = viewModel::importBackupJson
                         )
                     }
 
@@ -512,7 +535,7 @@ private fun AuthenticatedAppShell(
     if (showNewMatchDialog) {
         NewMatchDialog(
             onDismiss = { showNewMatchDialog = false },
-            onCreate = { title, format, venue, tA, cA, tB, cB, overs, maxB, tossW, tossD, o1, o2, bw, url, sqA, sqB, pitch, umpires ->
+            onCreate = { title, format, venue, tA, cA, tB, cB, overs, maxB, tossW, tossD, o1, o2, bw, url, sqA, sqB, pitch, umpires, seriesName, colorA, colorB ->
                 showNewMatchDialog = false
                 viewModel.createNewMatch(
                     title = title,
@@ -533,7 +556,10 @@ private fun AuthenticatedAppShell(
                     teamASquad = sqA,
                     teamBSquad = sqB,
                     pitchCondition = pitch,
-                    umpires = umpires
+                    umpires = umpires,
+                    seriesName = seriesName,
+                    teamAColorHex = colorA,
+                    teamBColorHex = colorB
                 )
             }
         )

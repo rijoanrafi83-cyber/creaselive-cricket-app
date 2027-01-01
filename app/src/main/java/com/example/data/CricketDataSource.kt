@@ -4,6 +4,7 @@ import com.example.data.model.BallEvent
 import com.example.data.model.BattingStyle
 import com.example.data.model.BowlingStyle
 import com.example.data.model.CricketMatch
+import com.example.data.model.CricketTournament
 import com.example.data.model.MatchFormat
 import com.example.data.model.MatchSnapshot
 import com.example.data.model.MatchStatus
@@ -73,6 +74,27 @@ interface CricketDataSource {
         resultText: String
     ): Result<Unit>
 
+    suspend fun replaceMatchAndBalls(
+        matchId: String,
+        snapshot: MatchSnapshot,
+        status: MatchStatus,
+        target: Int,
+        resultText: String,
+        updatedBalls: List<BallEvent>
+    ): Result<Unit>
+
+    suspend fun fetchBallsForMatch(matchId: String): List<BallEvent>
+
+    suspend fun importBackupData(
+        matches: List<CricketMatch>,
+        ballsByMatchId: Map<String, List<BallEvent>>,
+        profile: UserProfile?
+    ): Result<Int>
+
     suspend fun updateStreamUrl(matchId: String, streamUrl: String): Result<Unit>
     suspend fun deleteMatch(matchId: String): Result<Unit>
+
+    fun observeTournaments(userId: String): Flow<List<CricketTournament>>
+    suspend fun saveTournament(tournament: CricketTournament): Result<String>
+    suspend fun deleteTournament(tournamentId: String): Result<Unit>
 }

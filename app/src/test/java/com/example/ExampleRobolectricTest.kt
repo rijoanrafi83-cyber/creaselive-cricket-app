@@ -560,4 +560,180 @@ class ExampleRobolectricTest {
         assertNull(empty.teamA.highestTotal)
         assertNull(empty.teamA.averageScore)
     }
+
+    @Test
+    fun `snapshot encodes series team colors and DLS fields cleanly`() {
+        val snap = CricketEngine.createInitialSnapshot(
+            teamA = "Bangladesh",
+            teamACode = "BAN",
+            teamB = "India",
+            teamBCode = "IND",
+            tossWinner = "Bangladesh",
+            tossDecision = TossDecision.BAT,
+            format = MatchFormat.T20I,
+            opener1 = "Litton",
+            opener2 = "Tanzid",
+            openingBowler = "Bumrah",
+            seriesName = "Asia Cup 2026",
+            teamAColorHex = "#0f6e56",
+            teamBColorHex = "#1d4ed8"
+        ).copy(dlsAppliedTarget = 142, dlsRevisedOvers = 16)
+
+        val decoded = MatchSnapshotCodec.decode(MatchSnapshotCodec.encode(snap))
+        assertEquals("Asia Cup 2026", decoded.seriesName)
+        assertEquals("#0F6E56", decoded.teamAColorHex)
+        assertEquals("#1D4ED8", decoded.teamBColorHex)
+        assertEquals(142, decoded.dlsAppliedTarget)
+        assertEquals(16, decoded.dlsRevisedOvers)
+
+        val match = CricketMatch(
+            id = "c1", userId = "u", title = "BAN vs IND", format = MatchFormat.T20I.name,
+            teamA = "Bangladesh", teamACode = "BAN", teamB = "India", teamBCode = "IND",
+            totalOvers = 20L, status = MatchStatus.LIVE.name,
+            snapshotJson = MatchSnapshotCodec.encode(decoded)
+        )
+        assertEquals(16, match.effectiveTotalOvers)
+        assertEquals("#0F6E56", match.teamColorHexFor("Bangladesh"))
+        assertEquals("#1D4ED8", match.teamColorHexFor("IND"))
+    }
+
+    @Test
+    fun `DLS calculator computes exact baseline and rain-reduced targets`() {
+        val same = com.example.domain.DlsAndSeries.computeDls(
+            format = MatchFormat.T20I, initialOvers = 20, team1Score = 180, team2RevisedOvers = 20.0
+        )
+        assertEquals(180, same.parScore)
+        assertEquals(181, same.revisedTarget)
+
+        val reduced = com.example.domain.DlsAndSeries.computeDls(
+            format = MatchFormat.T20I, initialOvers = 20, team1Score = 180, team2RevisedOvers = 10.0
+        )
+        assertTrue("Expected rain target in 95..115, got ${reduced.revisedTarget}", reduced.revisedTarget in 95..115)
+    }
+
+    @Test
+    fun `series standings applies ICC all-out overs rule for NRR`() {
+        val i1 = InningsState(
+            inningsNumber = 1, battingTeam = "BAN", bowlingTeam = "IND", battingCode = "BAN", bowlingCode = "IND",
+            runs = 160, wickets = 10, legalBalls = 114, isCompleted = true
+        )
+        val i2 = InningsState(
+            inningsNumber = 2, battingTeam = "IND", bowlingTeam = "BAN", battingCode = "IND", bowlingCode = "BAN",
+            runs = 161, wickets = 4, legalBalls = 96, isCompleted = true
+        )
+        val snap = MatchSnapshot(innings1 = i1, innings2 = i2, activeInningsNumber = 2, seriesName = "Tri-Series")
+        val match = CricketMatch(
+            id = "s1", userId = "u", title = "BAN vs IND", format = MatchFormat.T20I.name,
+            teamA = "BAN", teamACode = "BAN", teamB = "IND", teamBCode = "IND",
+            totalOvers = 20L, target = 161L, status = MatchStatus.COMPLETED.name,
+            resultText = "IND won by 6 wickets",
+            snapshotJson = MatchSnapshotCodec.encode(snap, includeUndoHistory = false)
+        )
+        assertEquals(listOf("Tri-Series"), com.example.domain.DlsAndSeries.availableSeriesNames(listOf(match)))
+        val table = com.example.domain.DlsAndSeries.computeSeriesStandings(listOf(match), "Tri-Series")
+        assertEquals("IND", table.rows.first().teamCode)
+        assertEquals(2, table.rows.first().points)
+        val expectedNrr = (161.0 / 16.0) - (160.0 / 20.0)
+        assertEquals(expectedNrr, table.rows.first().netRunRate, 0.0001)
+    }
+
+    @Test
+    fun `replayMatchAfterBallEdit updates past delivery and backup JSON round-trips`() {
+        var match = newT20Match()
+        val recorded = mutableListOf<com.example.data.model.BallEvent>()
+        listOf(4, 1, 0).forEach { rb ->
+            val res = CricketEngine.applyDelivery(match, "u", DeliveryInput(runsBat = rb))
+            recorded.add(res.ballEvent)
+            match = updateMatch(match, res)
+        }
+        assertEquals(5L, match.innings1Score)
+
+        val replayed = com.example.domain.DlsAndSeries.replayMatchAfterBallEdit(
+            match = match,
+            userId = "u",
+            allBallsAsc = recorded,
+            editedBallSequence = recorded[1].sequence,
+            editedInput = DeliveryInput(runsBat = 6),
+            language = AppLanguage.ENGLISH
+        )
+        assertNotNull(replayed)
+        assertEquals(10, replayed!!.updatedSnapshot.innings1.runs)
+        assertEquals(6, replayed.updatedBalls[1].runsBat)
+        assertEquals(10, replayed.updatedBalls[2].teamScoreAfter)
+
+        val profile = com.example.data.model.UserProfile(
+            userId = "u", displayName = "Rafi", careerRuns = 250, matchesPlayed = 5
+        )
+        val json = com.example.util.BackupManager.encodeBackup(
+            profile = profile,
+            matches = listOf(match),
+            ballsByMatchId = mapOf(match.id to recorded)
+        )
+        val parsed = com.example.util.BackupManager.decodeBackup(json).getOrThrow()
+        assertEquals(1, parsed.matches.size)
+        assertEquals(3, parsed.ballsByMatchId[match.id]?.size)
+        assertEquals("Rafi", parsed.profile?.displayName)
+    }
+
+    @Test
+    fun `tournament codec round-trips fixtures and computes standings including zero-played teams`() {
+        val teams = listOf(
+            com.example.data.model.TournamentTeam(id = "t1", name = "Bangladesh", code = "BAN", colorHex = "#0F6E56", players = listOf("Litton", "Shakib")),
+            com.example.data.model.TournamentTeam(id = "t2", name = "India", code = "IND", colorHex = "#1D4ED8", players = listOf("Rohit", "Bumrah")),
+            com.example.data.model.TournamentTeam(id = "t3", name = "Pakistan", code = "PAK", colorHex = "#15803D", players = listOf("Babar", "Shaheen"))
+        )
+        val singleFixtures = com.example.data.model.TournamentCodec.generateRoundRobinFixtures(teams, doubleRoundRobin = false)
+        assertEquals(3, singleFixtures.size)
+        val doubleFixtures = com.example.data.model.TournamentCodec.generateRoundRobinFixtures(teams, doubleRoundRobin = true)
+        assertEquals(6, doubleFixtures.size)
+
+        val tn = com.example.data.model.CricketTournament(
+            id = "tn_1",
+            userId = "u",
+            name = "Asia Cup 2026",
+            format = MatchFormat.T20I.name,
+            totalOvers = 20L,
+            maxOversPerBowler = 4L,
+            venue = "Mirpur",
+            drsPerTeam = 2,
+            doubleRoundRobin = false,
+            teams = teams,
+            fixtures = singleFixtures
+        )
+        val listJson = com.example.data.model.TournamentCodec.encodeTournamentList(listOf(tn))
+        val decodedList = com.example.data.model.TournamentCodec.decodeTournamentList(listJson)
+        assertEquals(1, decodedList.size)
+        assertEquals("Asia Cup 2026", decodedList.first().name)
+        assertEquals(3, decodedList.first().teams.size)
+        assertEquals(listOf("Litton", "Shakib"), decodedList.first().teams.first().players)
+        assertEquals(3, decodedList.first().fixtures.size)
+
+        // One completed match: BAN all out for 120 in 18.0 ov, IND chase 121 in 15.0 ov -> BAN faces 20.0 ov under ICC all-out NRR
+        val i1 = InningsState(
+            inningsNumber = 1, battingTeam = "Bangladesh", bowlingTeam = "India", battingCode = "BAN", bowlingCode = "IND",
+            runs = 120, wickets = 10, legalBalls = 108, isCompleted = true
+        )
+        val i2 = InningsState(
+            inningsNumber = 2, battingTeam = "India", bowlingTeam = "Bangladesh", battingCode = "IND", bowlingCode = "BAN",
+            runs = 121, wickets = 3, legalBalls = 90, isCompleted = true
+        )
+        val snap = MatchSnapshot(innings1 = i1, innings2 = i2, activeInningsNumber = 2, seriesName = "Asia Cup 2026")
+        val m = CricketMatch(
+            id = "m_tn_1", userId = "u", title = "BAN vs IND", format = MatchFormat.T20I.name,
+            teamA = "Bangladesh", teamACode = "BAN", teamB = "India", teamBCode = "IND",
+            totalOvers = 20L, target = 121L, status = MatchStatus.COMPLETED.name,
+            resultText = "India won by 7 wickets",
+            snapshotJson = MatchSnapshotCodec.encode(snap, includeUndoHistory = false)
+        )
+        val linkedTn = tn.copy(fixtures = tn.fixtures.mapIndexed { idx, fx -> if (idx == 0) fx.copy(matchId = m.id) else fx })
+        val standings = com.example.data.model.TournamentCodec.computeStandings(linkedTn, listOf(m))
+        assertEquals(3, standings.rows.size) // All 3 teams present including 0-played PAK
+        assertEquals(1, standings.completedMatches)
+        assertEquals(3, standings.totalMatches)
+        assertEquals("IND", standings.rows[0].teamCode)
+        assertEquals(2, standings.rows[0].points)
+        val expectedIndNrr = (121.0 / 15.0) - (120.0 / 20.0)
+        assertEquals(expectedIndNrr, standings.rows[0].netRunRate, 0.0001)
+        assertTrue(standings.rows.any { it.teamCode == "PAK" && it.played == 0 && it.points == 0 })
+    }
 }

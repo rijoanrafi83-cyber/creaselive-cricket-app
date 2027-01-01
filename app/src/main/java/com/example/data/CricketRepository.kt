@@ -6,12 +6,14 @@ import com.example.data.model.BallEvent
 import com.example.data.model.BattingStyle
 import com.example.data.model.BowlingStyle
 import com.example.data.model.CricketMatch
+import com.example.data.model.CricketTournament
 import com.example.data.model.MatchFormat
 import com.example.data.model.MatchSnapshot
 import com.example.data.model.MatchSnapshotCodec
 import com.example.data.model.MatchStatus
 import com.example.data.model.PlayerRole
 import com.example.data.model.TossDecision
+import com.example.data.model.TournamentCodec
 import com.example.data.model.UserProfile
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -49,6 +51,7 @@ class CricketRepository(
 
     private fun userDoc(uid: String) = db.collection("users").document(uid)
     private fun matchesCol(uid: String) = userDoc(uid).collection("matches")
+    private fun tournamentsCol(uid: String) = userDoc(uid).collection("tournaments")
     private fun ballsCol(uid: String, matchId: String) = matchesCol(uid).document(matchId).collection("balls")
 
     override fun observeProfile(userId: String): Flow<UserProfile?> = flow {
@@ -444,6 +447,116 @@ class CricketRepository(
         }
     }
 
+    override suspend fun replaceMatchAndBalls(
+        matchId: String,
+        snapshot: MatchSnapshot,
+        status: MatchStatus,
+        target: Int,
+        resultText: String,
+        updatedBalls: List<BallEvent>
+    ): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unknown"}/matches/$matchId"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/matches/$matchId"
+            val i1 = snapshot.innings1
+            val i2 = snapshot.innings2
+
+            // Delete existing balls for replayed sequences and recreate (rules forbid ball update)
+            val existingDocs = ballsCol(uid, matchId).get().await().documents
+            val bySeq = updatedBalls.associateBy { it.sequence }
+            val toDelete = existingDocs.filter { doc ->
+                val seq = doc.getLong("sequence") ?: return@filter false
+                seq in bySeq
+            }
+            toDelete.chunked(400).forEach { chunk ->
+                val b = db.batch()
+                chunk.forEach { b.delete(it.reference) }
+                b.commit().await()
+            }
+            // Recreate updated balls before possibly flipping match status to COMPLETED
+            updatedBalls.chunked(400).forEach { chunk ->
+                val b = db.batch()
+                chunk.forEach { ev ->
+                    val ballId = "b_${ev.sequence.toString().padStart(6, '0')}"
+                    b.set(
+                        ballsCol(uid, matchId).document(ballId),
+                        mapOf(
+                            "userId" to uid,
+                            "sequence" to ev.sequence,
+                            "innings" to ev.innings,
+                            "overNumber" to ev.overNumber,
+                            "ballInOver" to ev.ballInOver,
+                            "displayLabel" to ev.displayLabel.take(16),
+                            "batterName" to ev.batterName.take(80),
+                            "bowlerName" to ev.bowlerName.take(80),
+                            "runsBat" to ev.runsBat,
+                            "extraRuns" to ev.extraRuns,
+                            "extraType" to ev.extraType,
+                            "wicket" to ev.wicket,
+                            "wicketType" to ev.wicketType.take(40),
+                            "dismissedBatter" to ev.dismissedBatter.take(80),
+                            "milestoneTag" to ev.milestoneTag.take(60),
+                            "commentary" to ev.commentary.take(500),
+                            "teamScoreAfter" to ev.teamScoreAfter,
+                            "teamWicketsAfter" to ev.teamWicketsAfter,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                b.commit().await()
+            }
+            matchesCol(uid).document(matchId).update(
+                mapOf(
+                    "status" to status.name,
+                    "currentInnings" to snapshot.activeInningsNumber.toLong(),
+                    "innings1Score" to i1.runs.toLong(),
+                    "innings1Wickets" to i1.wickets.toLong(),
+                    "innings1Balls" to i1.legalBalls.toLong(),
+                    "innings1Team" to i1.battingTeam.take(60),
+                    "innings2Score" to (i2?.runs ?: 0).toLong(),
+                    "innings2Wickets" to (i2?.wickets ?: 0).toLong(),
+                    "innings2Balls" to (i2?.legalBalls ?: 0).toLong(),
+                    "innings2Team" to (i2?.battingTeam ?: i1.bowlingTeam).take(60),
+                    "target" to target.toLong(),
+                    "resultText" to resultText.take(200),
+                    "snapshotJson" to MatchSnapshotCodec.encode(snapshot),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun fetchBallsForMatch(matchId: String): List<BallEvent> {
+        return try {
+            val uid = requireUserId()
+            ballsCol(uid, matchId)
+                .orderBy("sequence", Query.Direction.ASCENDING)
+                .get()
+                .await()
+                .toObjects(BallEvent::class.java)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    override suspend fun importBackupData(
+        matches: List<CricketMatch>,
+        ballsByMatchId: Map<String, List<BallEvent>>,
+        profile: UserProfile?
+    ): Result<Int> {
+        return importGuestMatches(matches, ballsByMatchId, profile)
+            .map { it.syncedMatchIds.size }
+    }
+
     override suspend fun updateStreamUrl(matchId: String, streamUrl: String): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unknown"}/matches/$matchId"
         return try {
@@ -478,6 +591,114 @@ class CricketRepository(
                 childBalls.documents.forEach { batch.delete(it.reference) }
                 batch.commit().await()
             }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    override fun observeTournaments(userId: String): Flow<List<CricketTournament>> = flow {
+        val path = "users/$userId/tournaments"
+        emitAll(
+            tournamentsCol(userId)
+                .orderBy("updatedAt", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { qs ->
+                    qs.documents.mapNotNull { doc ->
+                        val name = doc.getString("name")?.trim().orEmpty()
+                        if (name.isBlank()) return@mapNotNull null
+                        TournamentCodec.decode(
+                            id = doc.id,
+                            userId = doc.getString("userId").orEmpty(),
+                            name = name,
+                            format = doc.getString("format") ?: MatchFormat.T20I.name,
+                            totalOvers = doc.getLong("totalOvers") ?: 20L,
+                            maxOversPerBowler = doc.getLong("maxOversPerBowler") ?: 4L,
+                            venue = doc.getString("venue") ?: "Stadium",
+                            tournamentJson = doc.getString("tournamentJson") ?: "{}",
+                            updatedAtMillis = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                ?.toDate()?.time ?: System.currentTimeMillis()
+                        )
+                    }
+                }
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == userId) {
+                        handleFirestoreError(fsErr ?: error, OperationType.LIST, path)
+                    }
+                    emit(emptyList())
+                }
+        )
+    }
+
+    override suspend fun saveTournament(tournament: CricketTournament): Result<String> {
+        var path = "users/${auth.currentUser?.uid ?: "unknown"}/tournaments"
+        return try {
+            val uid = requireUserId()
+            val safeId = tournament.id.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(100)
+                .ifBlank { "tn_${UUID.randomUUID().toString().replace("-", "").take(14)}" }
+            path = "users/$uid/tournaments/$safeId"
+            val ref = tournamentsCol(uid).document(safeId)
+            val safeFormat = if (tournament.format in listOf("T20I", "ODI", "TEST", "CUSTOM")) tournament.format else "T20I"
+            val clean = tournament.copy(
+                id = safeId,
+                userId = uid,
+                name = tournament.name.trim().ifBlank { "Tournament" }.take(80),
+                format = safeFormat,
+                totalOvers = tournament.totalOvers.coerceIn(0L, 200L),
+                maxOversPerBowler = tournament.maxOversPerBowler.coerceIn(0L, 100L),
+                venue = tournament.venue.trim().ifBlank { "Stadium" }.take(120)
+            )
+            val payloadJson = TournamentCodec.encodePayload(clean)
+            val existing = ref.get().await()
+            if (existing.exists()) {
+                ref.update(
+                    mapOf(
+                        "name" to clean.name,
+                        "format" to clean.format,
+                        "totalOvers" to clean.totalOvers,
+                        "maxOversPerBowler" to clean.maxOversPerBowler,
+                        "venue" to clean.venue,
+                        "tournamentJson" to payloadJson,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.set(
+                    mapOf(
+                        "userId" to uid,
+                        "name" to clean.name,
+                        "format" to clean.format,
+                        "totalOvers" to clean.totalOvers,
+                        "maxOversPerBowler" to clean.maxOversPerBowler,
+                        "venue" to clean.venue,
+                        "tournamentJson" to payloadJson,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(safeId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun deleteTournament(tournamentId: String): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unknown"}/tournaments/$tournamentId"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/tournaments/$tournamentId"
+            tournamentsCol(uid).document(tournamentId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

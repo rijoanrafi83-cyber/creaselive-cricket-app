@@ -149,13 +149,16 @@ object MatchSummaryImageGenerator {
         }
 
         // 7) Detailed Innings 1 Card
+        val inn1Accent = com.example.domain.DlsAndSeries
+            .parseColorHexOrNull(match.teamColorHexFor(inn1.battingTeam))?.toInt()
+            ?: Color.parseColor("#10B981")
         drawInningsCard(
             canvas = canvas,
             y = y,
             height = inn1Height.toFloat(),
             inningsTitle = "1ST INNINGS",
             inn = inn1,
-            accentColor = Color.parseColor("#10B981"),
+            accentColor = inn1Accent,
             displayBold = displayBold,
             bodyBold = bodyBold,
             bodyRegular = bodyRegular,
@@ -165,13 +168,16 @@ object MatchSummaryImageGenerator {
 
         // 8) Detailed Innings 2 Card (if started)
         if (inn2 != null) {
+            val inn2Accent = com.example.domain.DlsAndSeries
+                .parseColorHexOrNull(match.teamColorHexFor(inn2.battingTeam))?.toInt()
+                ?: Color.parseColor("#22D3EE")
             drawInningsCard(
                 canvas = canvas,
                 y = y,
                 height = inn2Height.toFloat(),
                 inningsTitle = "2ND INNINGS",
                 inn = inn2,
-                accentColor = Color.parseColor("#22D3EE"),
+                accentColor = inn2Accent,
                 displayBold = displayBold,
                 bodyBold = bodyBold,
                 bodyRegular = bodyRegular,

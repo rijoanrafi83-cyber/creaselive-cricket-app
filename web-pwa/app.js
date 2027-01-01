@@ -13,7 +13,8 @@ import {
   safeId, makeCode, appendPlayerIfMissing, ensureBatter, ensureBowler,
   powerplayPhase, requiredRunRate, projectedScore, projectedScoreMatrix,
   winProbabilityBatting, formatLiveResultText, computeMvpLeaderboard, expandLegacyDismissals,
-  renamePlayerInSnapshot, createInitialSnapshot, computeDelivery
+  renamePlayerInSnapshot, createInitialSnapshot, computeDelivery,
+  effectiveTotalOvers, teamColorFor, replayMatchAfterBallEdit
 } from "./engine.js";
 import {
   el, svgIcon, googleIcon, livePulseBadge, ballPill, currentOverStrip, winProbabilityBar,
@@ -24,7 +25,8 @@ import {
   defaultProfile, isGuestSaved, setGuestSaved, hasGuestData, loadGuestMatches,
   ensureCloudProfile, subscribeMatches, subscribeBalls, subscribeProfile,
   createMatch, saveDelivery, undoDelivery, updateMatchFields, deleteMatch,
-  updateProfileFields, logPersonalStat, importGuestDataToCloud
+  updateProfileFields, logPersonalStat, importGuestDataToCloud,
+  replaceMatchAndBalls, exportBackupBundle, importBackupBundle
 } from "./storage.js";
 import {
   openConfirmModal, openRulesModal, openGuestSyncOfferModal,
@@ -32,8 +34,13 @@ import {
   openWicketModal, openExtrasModal, openShotZoneModal, openDrsModal,
   openBowlerModal, openReplaceBatterModal, openStart2ndInningsModal,
   openSuperOverModal, openEditProfileModal, openLogStatModal, openStreamUrlModal,
-  openMatchPreviewModal
+  openMatchPreviewModal, openSeriesStandingsModal, openDlsCalculatorModal, openEditDeliveryModal,
+  openCreateTournamentModal, openTournamentHubModal, openStartFixtureModal
 } from "./modals.js";
+import {
+  generateRoundRobinFixtures, computeTournamentStandings,
+  subscribeTournaments, saveTournamentRecord, deleteTournamentRecord
+} from "./tournaments.js";
 
 // Initialize Firebase
 const fbApp = initializeApp(FIREBASE_CONFIG);
@@ -60,6 +67,7 @@ const state = {
   scorecardInnings: 1,
   analyticsInnings: 1,
   matches: [],
+  tournaments: [],
   activeMatchId: null,
   balls: [],
   profile: defaultProfile("guest", "Guest Scorer"),
@@ -75,10 +83,27 @@ const state = {
   notifyOvers: prefBool("cl_no", true),
   hapticsEnabled: prefBool("cl_hap", true),
   busy: false,
-  syncOfferedForUid: null
+  syncOfferedForUid: null,
+  scoreFx: { kind: "", seq: 0, matchId: null }
 };
 
+let scoreFxTimer = null;
+function triggerScoreFx(matchId, kind) {
+  if (!kind) return;
+  if (scoreFxTimer) clearTimeout(scoreFxTimer);
+  state.scoreFx = { kind, seq: (state.scoreFx.seq || 0) + 1, matchId };
+  const ttl = kind === "six" ? 1250 : kind === "four" ? 1100 : kind === "wicket" ? 1100 : 480;
+  scoreFxTimer = setTimeout(() => {
+    state.scoreFx = { kind: "", seq: state.scoreFx.seq, matchId: null };
+    document.querySelectorAll(".scoreboard-card.fx-active").forEach((card) => {
+      card.classList.remove("fx-active", "fx-run", "fx-four", "fx-six", "fx-wicket");
+    });
+    document.querySelectorAll(".score-fx-badge, .score-fx-glow, .score-fx-sparks").forEach((n) => n.remove());
+  }, ttl);
+}
+
 let unsubMatches = null;
+let unsubTournaments = null;
 let unsubBalls = null;
 let unsubProfile = null;
 let toastTimer = null;
@@ -103,6 +128,30 @@ function applyThemeAndDir() {
 window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", () => {
   if (state.themeMode === "system") applyThemeAndDir();
 });
+
+let undoToastTimer = null;
+function dismissUndoToast() {
+  clearTimeout(undoToastTimer);
+  const existing = document.getElementById("undo-toast");
+  if (existing) existing.remove();
+}
+function showUndoToast(label) {
+  dismissUndoToast();
+  const bar = el("div", { id: "undo-toast", className: "undo-toast", role: "status" }, [
+    el("span", { className: "undo-toast-msg", text: `Ball logged: ${label}` }),
+    el("button", {
+      type: "button",
+      className: "undo-toast-btn",
+      text: "UNDO",
+      onClick: () => {
+        dismissUndoToast();
+        performUndo();
+      }
+    })
+  ]);
+  document.body.appendChild(bar);
+  undoToastTimer = setTimeout(dismissUndoToast, 4200);
+}
 
 function showToast(msg) {
   const node = document.getElementById("toast");
@@ -171,6 +220,7 @@ function speakText(raw, langCode = state.commLang) {
 
 function stopSubscriptions() {
   unsubMatches?.(); unsubMatches = null;
+  unsubTournaments?.(); unsubTournaments = null;
   unsubBalls?.(); unsubBalls = null;
   unsubProfile?.(); unsubProfile = null;
 }
@@ -207,6 +257,11 @@ function startDataSubscriptions() {
     }
     render();
   }, (err) => showToast(err.message || "Matches sync error"));
+
+  unsubTournaments = subscribeTournaments(db, uid, state.isGuest, (list) => {
+    state.tournaments = list || [];
+    render();
+  }, () => {});
 }
 
 function friendlyAuthError(err) {
@@ -317,6 +372,125 @@ async function performCreateMatch(form) {
   }
 }
 
+async function handleCreateTournament(form) {
+  const uid = state.isGuest ? "guest" : state.user?.uid;
+  if (!uid) return;
+  const fixtures = generateRoundRobinFixtures(form.teams, form.doubleRoundRobin);
+  const tn = {
+    id: `tn_${Date.now().toString(36)}`,
+    userId: uid,
+    name: form.name,
+    format: form.format,
+    totalOvers: form.totalOvers,
+    maxOversPerBowler: form.maxOversPerBowler,
+    venue: form.venue,
+    drsPerTeam: form.drsPerTeam,
+    doubleRoundRobin: form.doubleRoundRobin,
+    teams: form.teams,
+    fixtures
+  };
+  try {
+    const localList = await saveTournamentRecord(db, uid, state.isGuest, tn);
+    if (localList) state.tournaments = localList;
+    showToast(`Tournament "${tn.name}" created with ${fixtures.length} fixtures!`);
+  } catch (err) {
+    showToast(err.message || "Could not create tournament");
+  }
+  render();
+}
+
+async function handleSaveTournament(tn) {
+  const uid = state.isGuest ? "guest" : state.user?.uid;
+  if (!uid) return;
+  try {
+    const localList = await saveTournamentRecord(db, uid, state.isGuest, tn);
+    if (localList) state.tournaments = localList;
+  } catch (err) {
+    showToast(err.message || "Could not update tournament");
+  }
+  render();
+}
+
+async function handleDeleteTournament(tnId) {
+  const uid = state.isGuest ? "guest" : state.user?.uid;
+  if (!uid) return;
+  try {
+    const localList = await deleteTournamentRecord(db, uid, state.isGuest, tnId);
+    if (localList) state.tournaments = localList;
+    showToast("Tournament deleted.");
+  } catch (err) {
+    showToast(err.message || "Could not delete tournament");
+  }
+  render();
+}
+
+async function handleStartFixtureMatch(tournament, fixture, setup) {
+  const uid = state.isGuest ? "guest" : state.user?.uid;
+  const tA = (tournament.teams || []).find((x) => x.id === fixture.teamAId);
+  const tB = (tournament.teams || []).find((x) => x.id === fixture.teamBId);
+  if (!uid || !tA || !tB) return;
+  const matchId = safeId();
+  const snap = createInitialSnapshot({
+    teamA: tA.name,
+    teamACode: tA.code,
+    teamB: tB.name,
+    teamBCode: tB.code,
+    tossWinner: setup.tossWinner,
+    tossDecision: setup.tossDecision,
+    format: tournament.format,
+    opener1: setup.opener1,
+    opener2: setup.opener2,
+    openingBowler: setup.openingBowler,
+    teamASquad: tA.players || [],
+    teamBSquad: tB.players || [],
+    pitchCondition: setup.pitch || "Balanced Track",
+    umpires: setup.umpires || "",
+    seriesName: tournament.name,
+    teamAColorHex: tA.colorHex || "",
+    teamBColorHex: tB.colorHex || "",
+    drsCount: tournament.drsPerTeam ?? 2
+  });
+  const i1 = snap.innings1;
+  const obj = {
+    title: `${tournament.name} • M${fixture.matchNumber}: ${tA.code} vs ${tB.code}`.slice(0, 120),
+    format: tournament.format,
+    venue: tournament.venue || "Stadium",
+    teamA: tA.name,
+    teamACode: tA.code,
+    teamB: tB.name,
+    teamBCode: tB.code,
+    totalOvers: tournament.totalOvers,
+    maxOversPerBowler: tournament.maxOversPerBowler,
+    tossWinner: setup.tossWinner,
+    tossDecision: setup.tossDecision,
+    innings1Team: i1.bt,
+    innings2Team: i1.blt,
+    resultText: `1st Innings • ${i1.bt} 0/0 (0.0)`,
+    streamUrl: "",
+    snapshotJson: encodeSnapshot(snap)
+  };
+  try {
+    const localMatches = await createMatch(db, uid, state.isGuest, matchId, obj);
+    if (localMatches) state.matches = localMatches;
+    const updatedTn = {
+      ...tournament,
+      fixtures: (tournament.fixtures || []).map((f) => f.id === fixture.id ? { ...f, matchId } : f)
+    };
+    const localTn = await saveTournamentRecord(db, uid, state.isGuest, updatedTn);
+    if (localTn) state.tournaments = localTn;
+    state.activeMatchId = matchId;
+    state.tab = "score";
+    state.scorecardInnings = 1;
+    state.analyticsInnings = 1;
+    state.commInnings = "ALL";
+    subscribeBallsForActive();
+    showToast(`Match started: ${tA.code} vs ${tB.code}`);
+  } catch (err) {
+    showToast(err.message || "Could not start match");
+  }
+  render();
+}
+
 async function performDelivery(input) {
   const m = currentMatch();
   if (!m || m.status !== "LIVE" || state.busy) return;
@@ -351,7 +525,22 @@ async function performDelivery(input) {
     if (topAlert) showBannerAlert(topAlert.title, topAlert.body, Boolean(topAlert.isWicket));
     else if (state.hapticsEnabled && navigator.vibrate) navigator.vibrate(15);
 
+    // Lightweight GPU celebration state (only on real delivery progression)
+    const fxKind = ballObj.wicket
+      ? "wicket"
+      : (ballObj.runsBat === 6 || ballObj.displayLabel === "6")
+        ? "six"
+        : (ballObj.runsBat === 4 || ballObj.displayLabel === "4")
+          ? "four"
+          : (Number(ballObj.runsBat || 0) + Number(ballObj.extraRuns || 0) > 0 || ballObj.extraType === "WIDE" || ballObj.extraType === "NO_BALL")
+            ? "run"
+            : "";
+    if (fxKind) triggerScoreFx(m.id, fxKind);
+
     speakText(commentary, state.commLang);
+    if (matchPatch.status !== "COMPLETED") {
+      showUndoToast(ballObj.displayLabel || "0");
+    }
 
     updatedSnap = decodeSnapshot(matchPatch.snapshotJson);
     if (updatedSnap?.needNewBowler && matchPatch.status === "LIVE") {
@@ -387,7 +576,7 @@ async function performUndo() {
     innings1Score: i1.r, innings1Wickets: i1.w, innings1Balls: i1.lb, innings1Team: i1.bt,
     innings2Score: i2 ? i2.r : 0, innings2Wickets: i2 ? i2.w : 0, innings2Balls: i2 ? i2.lb : 0,
     innings2Team: i2 ? i2.bt : i1.blt,
-    target: prevSnap.activeInningsNumber === 2 ? i1.r + 1 : 0,
+    target: prevSnap.activeInningsNumber === 2 ? (Number(prevSnap.dlsTarget || 0) > 0 ? Number(prevSnap.dlsTarget) : i1.r + 1) : 0,
     resultText: formatLiveResultText(m, prevSnap),
     snapshotJson: encodeSnapshot(prevSnap)
   };
@@ -404,6 +593,87 @@ async function performUndo() {
     state.busy = false;
     render();
   }
+}
+
+async function applyDlsToMatch({ revisedTarget, revisedOvers }) {
+  const m = currentMatch();
+  if (!m || m.status === "COMPLETED") return;
+  const snap = decodeSnapshot(m.snapshotJson);
+  if (!snap) return;
+  const safeTarget = Math.max(1, Math.floor(Number(revisedTarget || 1)));
+  const safeOvers = Math.max(1, Math.min(50, Math.floor(Number(revisedOvers || m.totalOvers || 20))));
+  snap.dlsTarget = safeTarget;
+  snap.dlsOvers = safeOvers;
+  const inn = activeInnings(snap);
+  let nextResult = m.resultText || "";
+  if (snap.activeInningsNumber === 2) {
+    const ballsLeft = Math.max(0, safeOvers * 6 - (inn.lb || 0));
+    nextResult = `${inn.bc} need ${Math.max(0, safeTarget - (inn.r || 0))} off ${ballsLeft} balls (DLS)`;
+  }
+  await saveSnapshotPatch(m, snap, { target: safeTarget, resultText: nextResult });
+  showToast(`DLS applied: Target ${safeTarget} in ${safeOvers} ov`);
+}
+
+async function performEditPastDelivery(m, ball, editedInput) {
+  if (!m || m.status === "COMPLETED" || state.busy) return;
+  const allBallsAsc = [...state.balls].sort((a, b) => Number(a.sequence || 0) - Number(b.sequence || 0));
+  if (!allBallsAsc.length) { showToast("No ball log loaded."); return; }
+  state.busy = true;
+  try {
+    const replayed = replayMatchAfterBallEdit(m, allBallsAsc, ball.sequence, editedInput, state.commLang);
+    if (!replayed) { showToast("Could not replay delivery."); return; }
+    const uid = state.isGuest ? "guest" : state.user?.uid;
+    const res = await replaceMatchAndBalls(db, uid, state.isGuest, m.id, replayed.matchPatch, replayed.updatedBalls);
+    if (res) { state.matches = res.matches; state.balls = res.balls; }
+    showToast("Delivery updated & innings replayed");
+  } catch (err) {
+    showToast(err.message || "Edit failed");
+  } finally {
+    state.busy = false;
+    render();
+  }
+}
+
+async function handleExportBackup() {
+  try {
+    const uid = state.isGuest ? "guest" : state.user?.uid;
+    const bundle = await exportBackupBundle(db, uid, state.isGuest, state.matches, state.profile);
+    const json = JSON.stringify(bundle, null, 2);
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const stamp = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `creaselive-backup-${stamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`Exported ${bundle.matches.length} match${bundle.matches.length === 1 ? "" : "es"}`);
+  } catch (err) {
+    showToast(err.message || "Backup export failed");
+  }
+}
+
+function handleImportBackupClick() {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".json,application/json";
+  input.addEventListener("change", async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const uid = state.isGuest ? "guest" : state.user?.uid;
+      const res = await importBackupBundle(db, uid, state.isGuest, text);
+      if (res.matches) state.matches = res.matches;
+      showToast(`Restored ${res.importedCount} match${res.importedCount === 1 ? "" : "es"}`);
+      render();
+    } catch (err) {
+      showToast(err.message || "Restore failed");
+    }
+  });
+  input.click();
 }
 
 async function performSwapStrike() {
@@ -685,12 +955,17 @@ function renderMatchesTab() {
       el("div", { className: "stack-xs" }, [
         el("h2", { className: "photo-hero-title", text: tr.liveMatchCenter }),
         el("span", { className: "photo-hero-sub", text: tr.heroSub }),
-        el("div", { style: { marginTop: "8px" } }, [
+        el("div", { className: "hero-actions-row", style: { marginTop: "8px" } }, [
           el("button", {
             type: "button",
             className: "btn btn-primary",
             onClick: () => openNewMatchModal({ t: tr, onCreate: performCreateMatch })
-          }, [svgIcon("plus", 18), el("span", { text: tr.newMatch.replace(/^\+\s*/, "") })])
+          }, [svgIcon("plus", 18), el("span", { text: tr.newMatch.replace(/^\+\s*/, "") })]),
+          el("button", {
+            type: "button",
+            className: "btn btn-tonal",
+            onClick: () => openCreateTournamentModal({ onCreate: handleCreateTournament })
+          }, [svgIcon("trophy", 16), el("span", { text: "New Tournament" })])
         ])
       ])
     ])
@@ -707,6 +982,64 @@ function renderMatchesTab() {
         googleIcon(15),
         el("span", { text: "Google" })
       ])
+    ]));
+  }
+
+  // Quick Tournament & DLS Tools Row
+  root.appendChild(el("div", { className: "quick-tools-row" }, [
+    el("button", {
+      type: "button",
+      className: "btn btn-tonal btn-sm",
+      onClick: () => openCreateTournamentModal({ onCreate: handleCreateTournament })
+    }, [svgIcon("trophy", 15), el("span", { text: "Create Tournament" })]),
+    el("button", {
+      type: "button",
+      className: "btn btn-tonal btn-sm",
+      onClick: () => openDlsCalculatorModal({
+        activeMatch: null,
+        snap: null,
+        t: tr,
+        lang: state.appLang,
+        onApply: null
+      })
+    }, [svgIcon("droplet", 15), el("span", { text: "DLS Calculator" })])
+  ]));
+
+  // Dedicated Tournaments list section
+  if ((state.tournaments || []).length > 0) {
+    root.appendChild(el("div", { className: "stack-xs" }, [
+      el("h3", { className: "section-heading", text: `Tournaments (${state.tournaments.length})` }),
+      ...state.tournaments.map((tn) => {
+        const st = computeTournamentStandings(tn, state.matches);
+        return el("button", {
+          type: "button",
+          className: "tn-card",
+          onClick: () => openTournamentHubModal({
+            tournament: tn,
+            allMatches: state.matches,
+            onSaveTournament: handleSaveTournament,
+            onDeleteTournament: handleDeleteTournament,
+            onStartFixture: (tour, fx) => openStartFixtureModal({
+              tournament: tour,
+              fixture: fx,
+              onStart: (setup) => handleStartFixtureMatch(tour, fx, setup)
+            }),
+            onOpenMatch: (matchId) => {
+              state.activeMatchId = matchId;
+              state.tab = "score";
+              subscribeBallsForActive();
+              render();
+            }
+          })
+        }, [
+          el("div", { className: "tn-card-icon" }, [svgIcon("trophy", 18)]),
+          el("div", { className: "stack-0", style: { flex: "1", textAlign: "start", minWidth: 0 } }, [
+            el("strong", { text: tn.name }),
+            el("span", { className: "tiny muted", text: `${tn.format} • ${tn.totalOvers} ov • ${(tn.teams || []).length} teams • ${st.completedMatches}/${st.totalMatches} done` })
+          ]),
+          el("span", { className: "tiny bold accent-text", text: "Open" })
+        ]);
+      })
     ]));
   }
 
@@ -758,7 +1091,8 @@ function renderMatchesList(container) {
     if (state.matchFilter === "COMPLETED" && m.status !== "COMPLETED") return false;
     if (["T20I", "ODI", "TEST"].includes(state.matchFilter) && m.format !== state.matchFilter) return false;
     if (q) {
-      const hay = `${m.title} ${m.teamA} ${m.teamB} ${m.venue} ${m.format}`.toLowerCase();
+      const sName = decodeSnapshot(m.snapshotJson)?.series || "";
+      const hay = `${m.title} ${m.teamA} ${m.teamB} ${m.venue} ${m.format} ${sName}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -799,6 +1133,7 @@ function renderMatchesList(container) {
             ? livePulseBadge(tr.live.toUpperCase())
             : el("span", { className: "tag tag-pill", text: String(m.status || "").replace(/_/g, " ") }),
           el("span", { className: "tag tag-primary", text: m.format }),
+          snap?.series ? el("span", { className: "tag tag-gold", text: snap.series }) : null,
           snap?.superOver ? el("span", { className: "tag tag-tertiary", text: "SUPER OVER" }) : null
         ]),
         el("div", { className: "row-gap", style: { gap: "2px", flexShrink: 0 } }, [
@@ -844,12 +1179,22 @@ function renderMatchesList(container) {
       ]),
       el("div", { className: "vs-grid" }, [
         el("div", { className: "stack-0 min-w-0" }, [
-          el("span", { className: "vs-team-label text-ellipsis", text: snap?.innings1?.bt || m.innings1Team || m.teamA }),
+          el("div", { className: "row-gap min-w-0", style: { gap: "5px" } }, [
+            teamColorFor(m, snap, snap?.innings1?.bt || m.teamA)
+              ? el("span", { className: "team-dot", style: { background: teamColorFor(m, snap, snap?.innings1?.bt || m.teamA) } })
+              : null,
+            el("span", { className: "vs-team-label text-ellipsis", text: snap?.innings1?.bt || m.innings1Team || m.teamA })
+          ]),
           el("span", { className: "vs-score-num", text: `${m.innings1Score || 0}/${m.innings1Wickets || 0} (${oversText(m.innings1Balls || 0)})` })
         ]),
         el("span", { className: "vs-divider", text: "VS" }),
         el("div", { className: "stack-0 min-w-0", style: { textAlign: "end" } }, [
-          el("span", { className: "vs-team-label text-ellipsis", text: snap?.innings2?.bt || m.innings2Team || m.teamB }),
+          el("div", { className: "row-gap min-w-0", style: { gap: "5px", justifyContent: "flex-end" } }, [
+            el("span", { className: "vs-team-label text-ellipsis", text: snap?.innings2?.bt || m.innings2Team || m.teamB }),
+            teamColorFor(m, snap, snap?.innings2?.bt || m.teamB)
+              ? el("span", { className: "team-dot", style: { background: teamColorFor(m, snap, snap?.innings2?.bt || m.teamB) } })
+              : null
+          ]),
           el("span", {
             className: (snap?.innings2 || (m.innings2Balls || 0) > 0 || (m.innings2Score || 0) > 0) ? "vs-score-num" : "vs-score-num vs-yet",
             text: (snap?.innings2 || (m.innings2Balls || 0) > 0 || (m.innings2Score || 0) > 0)
@@ -859,7 +1204,7 @@ function renderMatchesList(container) {
         ])
       ]),
       (m.status === "LIVE" && inn && (inn.lb || 0) > 0)
-        ? winProbabilityBar(inn.bc, inn.blc, winProbabilityBatting(m, inn, snap.superOver), tr.winProb)
+        ? winProbabilityBar(inn.bc, inn.blc, winProbabilityBatting(m, inn, snap.superOver), tr.winProb, teamColorFor(m, snap, inn.bt), teamColorFor(m, snap, inn.blt))
         : null,
       el("div", { className: "match-card-footer" }, [
         el("span", { className: "tiny accent-text text-ellipsis", style: { fontWeight: 700, flex: "1" }, text: m.resultText || "" }),
@@ -923,20 +1268,53 @@ function renderScoreTab() {
   const bowler = inn.bwl.find((bw) => bw.nm === inn.cbn) || { nm: inn.cbn, lb: 0, m: 0, r: 0, w: 0 };
   const { battingSquad } = getSquadsForInnings(m, snap, inn);
 
-  const root = el("div", { className: "stack-sm" });
+  const effOvers = effectiveTotalOvers(m, snap);
+  const batTeamColor = teamColorFor(m, snap, inn.bt);
+  const bowlTeamColor = teamColorFor(m, snap, inn.blt);
 
-  // Broadcast Scoreboard Header Card — exact Android LiveScoreScreen layout
-  root.appendChild(el("div", { className: "scoreboard-card" }, [
+  const mainPane = el("div", { className: "score-pane-main" });
+  const sidePane = el("div", { className: "score-pane-side" });
+  const root = el("div", { className: "score-layout" }, [mainPane, sidePane]);
+
+  // Broadcast Scoreboard Header Card — exact Android LiveScoreScreen layout + smooth GPU fx
+  const fxKind = state.scoreFx.matchId === m.id ? state.scoreFx.kind : "";
+  const fxBadgeText = fxKind === "six" ? "SIX!  •  +6" : fxKind === "four" ? "FOUR  •  +4" : fxKind === "wicket" ? "WICKET" : "";
+  const fxCardCls = fxKind ? `scoreboard-card fx-active fx-${fxKind}` : "scoreboard-card";
+
+  mainPane.appendChild(el("div", {
+    className: fxCardCls,
+    style: batTeamColor ? { borderColor: `color-mix(in srgb, ${batTeamColor} 55%, var(--outline))` } : null
+  }, [
+    (fxKind === "four" || fxKind === "six" || fxKind === "wicket")
+      ? el("div", { className: "score-fx-glow", "aria-hidden": "true" })
+      : null,
+    fxKind === "six"
+      ? el("div", { className: "score-fx-sparks", "aria-hidden": "true" }, [
+        el("i"), el("i"), el("i"), el("i"), el("i"), el("i")
+      ])
+      : null,
+    fxBadgeText
+      ? el("span", { className: `score-fx-badge fx-${fxKind}`, text: fxBadgeText })
+      : null,
     el("div", { className: "row-between" }, [
       el("div", { className: "row-gap wrap" }, [
         m.status === "LIVE"
           ? livePulseBadge(`LIVE • ${m.format}`)
           : el("span", { className: "tag tag-gold tag-pill", text: m.status }),
+        snap.dlsTarget > 0 ? el("span", { className: "tag tag-gold", text: "DLS" }) : null,
         snap.superOver
           ? el("span", { className: "tag tag-gold", text: "SUPER OVER" })
           : (pp && !locked ? el("span", { className: "tag tag-primary", text: pp }) : null)
       ]),
-      el("div", { className: "row-gap", style: { gap: "2px" } }, [
+      el("div", { className: "row-gap", style: { gap: "4px" } }, [
+        m.status !== "COMPLETED"
+          ? el("button", {
+            type: "button",
+            className: snap.dlsTarget > 0 ? "header-dls-btn active" : "header-dls-btn",
+            "aria-label": "Open DLS rain target calculator",
+            onClick: () => openDlsCalculatorModal({ activeMatch: m, snap, t: tr, lang: state.appLang, onApply: applyDlsToMatch })
+          }, [svgIcon("droplet", 14), el("span", { text: "DLS" })])
+          : null,
         el("button", { type: "button", className: "icon-btn", "aria-label": tr.sharePoster, onClick: () => openMatchSummaryShareModal({ match: m, snap, t: tr, showToast }) }, [svgIcon("share", 19)]),
         el("button", {
           type: "button",
@@ -951,11 +1329,14 @@ function renderScoreTab() {
         }, [svgIcon(state.voiceEnabled ? "speaker" : "muted", 19)])
       ])
     ]),
-    el("div", { className: "tiny mono muted", text: `${inn.bt.toUpperCase()} • ${(snap.activeInningsNumber === 2 ? tr.secondInn : tr.firstInn).toUpperCase()}${m.target ? ` • TARGET ${m.target}` : ""}` }),
+    el("div", { className: "row-gap", style: { gap: "6px" } }, [
+      batTeamColor ? el("span", { className: "team-dot", style: { background: batTeamColor } }) : null,
+      el("div", { className: "tiny mono muted", text: `${inn.bt.toUpperCase()} • ${(snap.activeInningsNumber === 2 ? tr.secondInn : tr.firstInn).toUpperCase()}${m.target ? ` • TARGET ${m.target}` : ""}` })
+    ]),
     el("div", { className: "row-between", style: { alignItems: "flex-end" } }, [
       el("div", { style: { display: "flex", alignItems: "baseline", flexWrap: "wrap" } }, [
         el("span", { className: "score-hero-num", text: `${inn.r}/${inn.w}` }),
-        el("span", { className: "score-hero-ov", text: `(${oversText(inn.lb)}${m.totalOvers ? `/${m.totalOvers}` : ""} ov)` })
+        el("span", { className: "score-hero-ov", text: `(${oversText(inn.lb)}${effOvers ? `/${effOvers}` : ""} ov)` })
       ]),
       el("div", { className: "rate-col" }, [
         el("span", { className: "rate-crr", text: `CRR ${runRate(inn.r, inn.lb)}` }),
@@ -966,7 +1347,7 @@ function renderScoreTab() {
     ]),
     el("div", { className: "small accent-text", style: { fontWeight: 600 }, text: m.resultText || "" }),
     (inn.lb > 0 || m.target > 0)
-      ? winProbabilityBar(inn.bc, inn.blc, winProbabilityBatting(m, inn, snap.superOver), tr.winProb)
+      ? winProbabilityBar(inn.bc, inn.blc, winProbabilityBatting(m, inn, snap.superOver), tr.winProb, batTeamColor, bowlTeamColor)
       : null,
     inn.fh ? el("div", { className: "alert-strip freehit" }, [svgIcon("bolt", 16), el("span", { text: tr.freeHitActive })]) : null,
     el("div", { className: "divider" }),
@@ -982,151 +1363,33 @@ function renderScoreTab() {
 
   // Status Banners
   if (m.status === "COMPLETED") {
-    root.appendChild(el("div", { className: "alert-strip info wrap" }, [
+    mainPane.appendChild(el("div", { className: "alert-strip info wrap" }, [
       el("span", { text: tr.posterComplete }),
       el("button", { type: "button", className: "btn btn-sm btn-primary", text: tr.sharePoster, onClick: () => openMatchSummaryShareModal({ match: m, snap, t: tr, showToast }) })
     ]));
     if (String(m.resultText || "").toLowerCase().includes("tied")) {
-      root.appendChild(el("div", { className: "alert-strip warn wrap" }, [
+      mainPane.appendChild(el("div", { className: "alert-strip warn wrap" }, [
         el("div", { className: "stack-xs" }, [el("strong", { text: tr.tiedTitle }), el("span", { className: "tiny", text: tr.tiedBody })]),
         el("button", { type: "button", className: "btn btn-sm btn-primary", text: tr.superOver, onClick: () => promptSuperOver(m, snap) })
       ]));
     }
   } else if (m.status === "INNINGS_BREAK") {
-    root.appendChild(el("div", { className: "alert-strip warn wrap" }, [
+    mainPane.appendChild(el("div", { className: "alert-strip warn wrap" }, [
       el("div", { className: "stack-xs" }, [el("strong", { text: tr.inningsBreak }), el("span", { className: "tiny", text: m.resultText })]),
       el("button", { type: "button", className: "btn btn-sm btn-primary", text: tr.start2ndInn, onClick: () => promptStart2ndInnings(m, snap) })
     ]));
   } else if (snap.needNewBowler) {
-    root.appendChild(el("div", { className: "alert-strip warn wrap" }, [
+    mainPane.appendChild(el("div", { className: "alert-strip warn wrap" }, [
       el("div", { className: "stack-xs" }, [el("strong", { text: tr.overComplete }), el("span", { className: "tiny", text: tr.pickNextBowler })]),
       el("button", { type: "button", className: "btn btn-sm btn-primary", text: tr.chooseBowler, onClick: () => promptNextBowler(m, snap) })
     ]));
   }
 
-  // Batters Card (tap to retire/replace)
-  const batterRow = (b, isStriker) => {
-    const sr = b.b > 0 ? ((b.r * 100) / b.b).toFixed(1) : "0.0";
-    return el("button", {
-      type: "button",
-      className: isStriker ? "crease-row striker" : "crease-row",
-      onClick: () => {
-        if (locked) return;
-        openReplaceBatterModal({
-          currentName: b.nm, inn, battingSquad,
-          onManageSquads: () => promptManageSquads(m, snap),
-          onConfirm: async (newName) => {
-            const next = decodeSnapshot(m.snapshotJson);
-            const nInn = activeInnings(next);
-            ensureBatter(nInn, newName);
-            if (b.nm === nInn.sn) nInn.sn = newName;
-            else nInn.nsn = newName;
-            if (nInn.bt.toLowerCase() === m.teamA.toLowerCase()) next.sqA = appendPlayerIfMissing(next.sqA, newName);
-            else next.sqB = appendPlayerIfMissing(next.sqB, newName);
-            await saveSnapshotPatch(m, next);
-          }
-        });
-      }
-    }, [
-      el("strong", { className: "text-ellipsis", style: { fontSize: "14px" }, text: `${b.nm}${isStriker ? " *" : ""}` }),
-      el("strong", { className: "mono", style: { fontSize: "13px" }, text: `${b.r || 0}(${b.b || 0})` }),
-      el("span", { className: "tiny mono muted", text: `${b.f4 || 0}/${b.f6 || 0}` }),
-      el("span", { className: "tiny mono muted", text: sr })
-    ]);
-  };
-  const ec = bowler.lb > 0 ? (bowler.r / (bowler.lb / 6)).toFixed(1) : "0.0";
-  // Unified Batters + Bowler Card matching Android LiveScoreScreen
-  root.appendChild(el("div", { className: "card stack-xs", style: { padding: "14px" } }, [
-    el("div", { className: "crease-header" }, [
-      el("span", { text: tr.batters.toUpperCase() }),
-      el("span", { text: "R(B)" }),
-      el("span", { text: "4s/6s" }),
-      el("span", { text: "SR" })
-    ]),
-    batterRow(striker, true),
-    batterRow(nonStriker, false),
-    el("div", { className: "divider" }),
-    el("button", {
-      type: "button", className: "crease-row",
-      onClick: () => { if (!locked) promptNextBowler(m, snap); }
-    }, [
-      el("div", { className: "stack-0 min-w-0" }, [
-        el("span", { className: "tiny mono accent-text", style: { fontSize: "10px", fontWeight: 700 }, text: tr.bowler.toUpperCase() }),
-        el("strong", { className: "text-ellipsis", style: { fontSize: "14.5px" }, text: bowler.nm })
-      ]),
-      el("strong", { className: "mono", style: { fontSize: "13px" }, text: `${bowler.w || 0}-${bowler.r || 0}` }),
-      el("span", { className: "tiny mono muted", text: `${oversText(bowler.lb || 0)} ov` }),
-      el("span", { className: "tiny mono gold-text", style: { fontWeight: 700 }, text: ec })
-    ])
-  ]));
-
-  // Current Over Strip
-  root.appendChild(currentOverStrip(inn, tr));
-
-  // Pro Scorer Modifiers + independent commentary language chips (clearly separated)
-  const zoneMeta = SHOT_ZONES.find((z) => z.id === state.selectedShotZone);
-  root.appendChild(el("div", { className: "card stack-sm" }, [
-    el("div", { className: "stack-xs" }, [
-      el("span", { className: "field-label", text: "Scorer Tools" }),
-      el("div", { className: "chip-scroll" }, [
-        el("button", {
-          type: "button",
-          className: state.shortRunNext ? "chip chip-warn" : "chip",
-          text: `${tr.shortRun} (-1)${state.shortRunNext ? " ✓" : ""}`,
-          onClick: () => { state.shortRunNext = !state.shortRunNext; render(); }
-        }),
-        el("button", {
-          type: "button",
-          className: state.selectedShotZone ? "chip chip-active" : "chip",
-          text: zoneMeta ? zoneMeta.shortLabel : tr.wagonWheel,
-          onClick: () => openShotZoneModal({
-            currentZone: state.selectedShotZone,
-            onSelect: (z) => { state.selectedShotZone = z; render(); },
-            onClear: () => { state.selectedShotZone = null; render(); }
-          })
-        }),
-        el("button", {
-          type: "button", className: "chip", text: tr.drsReview,
-          disabled: locked,
-          onClick: () => openDrsModal({
-            inn,
-            onApply: async (team, outcome) => {
-              const next = decodeSnapshot(m.snapshotJson);
-              const nInn = activeInnings(next);
-              if (outcome === "LOST") {
-                if (team === "BAT") nInn.drsb = Math.max(0, nInn.drsb - 1);
-                else nInn.drsw = Math.max(0, nInn.drsw - 1);
-              }
-              await saveSnapshotPatch(m, next);
-              showBannerAlert("DRS Verdict", `${team === "BAT" ? nInn.bt : nInn.blt}: ${outcome}`, false);
-            }
-          })
-        }),
-        el("button", {
-          type: "button", className: "chip", text: tr.manageSquads,
-          onClick: () => promptManageSquads(m, snap)
-        })
-      ])
-    ]),
-    el("div", { className: "form-subdivider" }),
-    el("div", { className: "stack-xs" }, [
-      el("span", { className: "field-label", text: tr.commLangLabel }),
-      el("div", { className: "chip-scroll" },
-        LANGUAGES.map((l) => el("button", {
-          type: "button",
-          className: state.commLang === l.code ? "chip chip-accent" : "chip",
-          text: l.native,
-          onClick: () => { state.commLang = l.code; localStorage.setItem("cl_comm_lang", l.code); render(); }
-        }))
-      )
-    ])
-  ]));
-
-  // Scoring Pad — exact 1:1 Android LiveScoreScreen layout
+  // Scoring Pad — directly below the score header so runs & wickets remain visible while scoring
   const primaryRuns = [
     [0, tr.dot, "pad-0"], [1, tr.run, "pad-123"], [2, tr.runs, "pad-123"], [3, tr.runs, "pad-123"]
   ];
-  root.appendChild(el("div", { className: "card" }, [
+  mainPane.appendChild(el("div", { className: "card" }, [
     el("div", { className: "row-between tiny muted", style: { marginBottom: "10px" } }, [
       el("strong", { text: (locked ? tr.scoringLocked : tr.scoreDelivery).toUpperCase() }),
       state.shortRunNext
@@ -1208,6 +1471,129 @@ function renderScoreTab() {
         disabled: locked,
         onClick: () => promptEndInnings(m, snap)
       }, [svgIcon("flag", 15), el("span", { text: tr.endInn })])
+    ])
+  ]));
+
+  // Batters Card (tap to retire/replace)
+  const batterRow = (b, isStriker) => {
+    const sr = b.b > 0 ? ((b.r * 100) / b.b).toFixed(1) : "0.0";
+    return el("button", {
+      type: "button",
+      className: isStriker ? "crease-row striker" : "crease-row",
+      onClick: () => {
+        if (locked) return;
+        openReplaceBatterModal({
+          currentName: b.nm, inn, battingSquad,
+          onManageSquads: () => promptManageSquads(m, snap),
+          onConfirm: async (newName) => {
+            const next = decodeSnapshot(m.snapshotJson);
+            const nInn = activeInnings(next);
+            ensureBatter(nInn, newName);
+            if (b.nm === nInn.sn) nInn.sn = newName;
+            else nInn.nsn = newName;
+            if (nInn.bt.toLowerCase() === m.teamA.toLowerCase()) next.sqA = appendPlayerIfMissing(next.sqA, newName);
+            else next.sqB = appendPlayerIfMissing(next.sqB, newName);
+            await saveSnapshotPatch(m, next);
+          }
+        });
+      }
+    }, [
+      el("strong", { className: "text-ellipsis", style: { fontSize: "14px" }, text: `${b.nm}${isStriker ? " *" : ""}` }),
+      el("strong", { className: "mono", style: { fontSize: "13px" }, text: `${b.r || 0}(${b.b || 0})` }),
+      el("span", { className: "tiny mono muted", text: `${b.f4 || 0}/${b.f6 || 0}` }),
+      el("span", { className: "tiny mono muted", text: sr })
+    ]);
+  };
+  const ec = bowler.lb > 0 ? (bowler.r / (bowler.lb / 6)).toFixed(1) : "0.0";
+  // Unified Batters + Bowler Card matching Android LiveScoreScreen
+  sidePane.appendChild(el("div", { className: "card stack-xs", style: { padding: "14px" } }, [
+    el("div", { className: "crease-header" }, [
+      el("span", { text: tr.batters.toUpperCase() }),
+      el("span", { text: "R(B)" }),
+      el("span", { text: "4s/6s" }),
+      el("span", { text: "SR" })
+    ]),
+    batterRow(striker, true),
+    batterRow(nonStriker, false),
+    el("div", { className: "divider" }),
+    el("button", {
+      type: "button", className: "crease-row",
+      onClick: () => { if (!locked) promptNextBowler(m, snap); }
+    }, [
+      el("div", { className: "stack-0 min-w-0" }, [
+        el("span", { className: "tiny mono accent-text", style: { fontSize: "10px", fontWeight: 700 }, text: tr.bowler.toUpperCase() }),
+        el("strong", { className: "text-ellipsis", style: { fontSize: "14.5px" }, text: bowler.nm })
+      ]),
+      el("strong", { className: "mono", style: { fontSize: "13px" }, text: `${bowler.w || 0}-${bowler.r || 0}` }),
+      el("span", { className: "tiny mono muted", text: `${oversText(bowler.lb || 0)} ov` }),
+      el("span", { className: "tiny mono gold-text", style: { fontWeight: 700 }, text: ec })
+    ])
+  ]));
+
+  // Current Over Strip
+  sidePane.appendChild(currentOverStrip(inn, tr));
+
+  // Pro Scorer Modifiers + independent commentary language chips (clearly separated)
+  const zoneMeta = SHOT_ZONES.find((z) => z.id === state.selectedShotZone);
+  sidePane.appendChild(el("div", { className: "card stack-sm" }, [
+    el("div", { className: "stack-xs" }, [
+      el("span", { className: "field-label", text: "Scorer Tools" }),
+      el("div", { className: "chip-scroll" }, [
+        el("button", {
+          type: "button",
+          className: state.shortRunNext ? "chip chip-warn" : "chip",
+          text: `${tr.shortRun} (-1)${state.shortRunNext ? " ✓" : ""}`,
+          onClick: () => { state.shortRunNext = !state.shortRunNext; render(); }
+        }),
+        el("button", {
+          type: "button",
+          className: state.selectedShotZone ? "chip chip-active" : "chip",
+          text: zoneMeta ? zoneMeta.shortLabel : tr.wagonWheel,
+          onClick: () => openShotZoneModal({
+            currentZone: state.selectedShotZone,
+            onSelect: (z) => { state.selectedShotZone = z; render(); },
+            onClear: () => { state.selectedShotZone = null; render(); }
+          })
+        }),
+        el("button", {
+          type: "button", className: "chip", text: tr.drsReview,
+          disabled: locked,
+          onClick: () => openDrsModal({
+            inn,
+            onApply: async (team, outcome) => {
+              const next = decodeSnapshot(m.snapshotJson);
+              const nInn = activeInnings(next);
+              if (outcome === "LOST") {
+                if (team === "BAT") nInn.drsb = Math.max(0, nInn.drsb - 1);
+                else nInn.drsw = Math.max(0, nInn.drsw - 1);
+              }
+              await saveSnapshotPatch(m, next);
+              showBannerAlert("DRS Verdict", `${team === "BAT" ? nInn.bt : nInn.blt}: ${outcome}`, false);
+            }
+          })
+        }),
+        el("button", {
+          type: "button", className: "chip", text: "DLS",
+          disabled: locked,
+          onClick: () => openDlsCalculatorModal({ activeMatch: m, snap, t: tr, lang: state.appLang, onApply: applyDlsToMatch })
+        }),
+        el("button", {
+          type: "button", className: "chip", text: tr.manageSquads,
+          onClick: () => promptManageSquads(m, snap)
+        })
+      ])
+    ]),
+    el("div", { className: "form-subdivider" }),
+    el("div", { className: "stack-xs" }, [
+      el("span", { className: "field-label", text: tr.commLangLabel }),
+      el("div", { className: "chip-scroll" },
+        LANGUAGES.map((l) => el("button", {
+          type: "button",
+          className: state.commLang === l.code ? "chip chip-accent" : "chip",
+          text: l.native,
+          onClick: () => { state.commLang = l.code; localStorage.setItem("cl_comm_lang", l.code); render(); }
+        }))
+      )
     ])
   ]));
 
@@ -1298,10 +1684,21 @@ function renderCommentarySub(m, snap) {
         b.milestoneTag ? el("span", { className: "tag tag-gold", style: { alignSelf: "flex-start" }, text: b.milestoneTag }) : null,
         el("div", { className: "small", text: expandLegacyDismissals(b.commentary, state.commLang) })
       ]),
-      el("button", {
-        type: "button", className: "icon-btn", style: { flexShrink: 0 }, "aria-label": "Speak commentary",
-        onClick: () => speakText(b.commentary, state.commLang)
-      }, [svgIcon("speaker", 16)])
+      el("div", { className: "comm-actions" }, [
+        el("button", {
+          type: "button", className: "icon-btn", "aria-label": "Speak commentary",
+          onClick: () => speakText(b.commentary, state.commLang)
+        }, [svgIcon("speaker", 16)]),
+        m.status !== "COMPLETED"
+          ? el("button", {
+              type: "button", className: "icon-btn comm-edit-btn", "aria-label": "Edit delivery",
+              onClick: () => openEditDeliveryModal({
+                ball: b, t: tr,
+                onSave: (editedInput) => performEditPastDelivery(m, b, editedInput)
+              })
+            }, [svgIcon("edit", 15)])
+          : null
+      ])
     ]));
   });
   return wrap;
@@ -1802,6 +2199,22 @@ function renderProfileTab() {
     toggleRow(tr.notifyB, "notifyBoundaries", "cl_nb"),
     toggleRow(tr.notifyO, "notifyOvers", "cl_no"),
     toggleRow(tr.haptics, "hapticsEnabled", "cl_hap")
+  ]));
+
+  // Offline Backup & Restore (Portable JSON compatible with Android CreaseLive)
+  root.appendChild(el("div", { className: "card stack-xs" }, [
+    el("strong", { text: "Offline Backup & Restore" }),
+    el("span", { className: "tiny muted", text: "Export all matches, ball logs, and profile stats as portable JSON — works between iPhone & Android." }),
+    el("div", { className: "quick-tools-row", style: { marginTop: "6px" } }, [
+      el("button", {
+        type: "button", className: "btn btn-tonal btn-sm",
+        onClick: handleExportBackup
+      }, [svgIcon("cloud", 15), el("span", { text: "Export JSON" })]),
+      el("button", {
+        type: "button", className: "btn btn-ghost btn-sm",
+        onClick: handleImportBackupClick
+      }, [svgIcon("edit", 15), el("span", { text: "Restore JSON" })])
+    ])
   ]));
 
   // Resources & Guide

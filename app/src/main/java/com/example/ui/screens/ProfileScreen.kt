@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.Intent
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -108,12 +109,47 @@ fun ProfileScreen(
     onOpenRules: () -> Unit,
     onSignInWithGoogle: () -> Unit,
     onSignOut: () -> Unit,
+    onExportBackup: ((onReady: (String) -> Unit) -> Unit)? = null,
+    onImportBackup: ((rawJson: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
     var showEditDialog by remember { mutableStateOf(false) }
     var showLogStatDialog by remember { mutableStateOf(false) }
+    var pendingBackupJson by remember { mutableStateOf<String?>(null) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val payload = pendingBackupJson
+        pendingBackupJson = null
+        if (uri != null && payload != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(payload.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                Toast.makeText(context, "Backup saved successfully", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, "Failed to write backup file", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && onImportBackup != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            }.onSuccess { text ->
+                if (!text.isNullOrBlank()) onImportBackup(text)
+            }.onFailure {
+                Toast.makeText(context, "Could not read backup file", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -510,6 +546,60 @@ fun ProfileScreen(
                     PrefSwitchRow(strings.notifyBoundariesTitle, strings.notifyBoundariesSub, preferences.notifyBoundaries, onSetNotifyBoundaries)
                     PrefSwitchRow(strings.notifyOversTitle, strings.notifyOversSub, preferences.notifyOvers, onSetNotifyOvers)
                     PrefSwitchRow(strings.hapticsTitle, strings.hapticsSub, preferences.hapticsEnabled, onSetHaptics)
+                }
+            }
+        }
+
+        // Offline Backup & Restore Card
+        if (onExportBackup != null || onImportBackup != null) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            "Offline Backup & Restore",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "Export all matches, ball logs, and career stats as a portable JSON file compatible with CreaseLive Android and iPhone Web.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (onExportBackup != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onExportBackup { json ->
+                                            pendingBackupJson = json
+                                            val ts = java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.US).format(java.util.Date())
+                                            exportBackupLauncher.launch("creaselive_backup_$ts.json")
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("profile_export_backup_button")
+                                ) {
+                                    Text("Export JSON", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            if (onImportBackup != null) {
+                                OutlinedButton(
+                                    onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/plain")) },
+                                    modifier = Modifier.weight(1f).testTag("profile_import_backup_button")
+                                ) {
+                                    Text("Restore JSON", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

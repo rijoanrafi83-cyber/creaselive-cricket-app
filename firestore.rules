@@ -103,6 +103,16 @@ service cloud.firestore {
              isNonNegInt(data.teamWicketsAfter, 10);
     }
 
+    function isValidTournament(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.format in ['T20I', 'ODI', 'TEST', 'CUSTOM'] &&
+             isNonNegInt(data.totalOvers, 200) &&
+             isNonNegInt(data.maxOversPerBowler, 100) &&
+             data.venue is string && data.venue.size() >= 1 && data.venue.size() <= 120 &&
+             data.tournamentJson is string && data.tournamentJson.size() <= 350000;
+    }
+
     // 1. User Profiles (private per user)
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -226,6 +236,39 @@ service cloud.firestore {
                            (!exists(/databases/$(database)/documents/users/$(userId)/matches/$(matchId)) ||
                             get(/databases/$(database)/documents/users/$(userId)/matches/$(matchId)).data.status != 'COMPLETED');
         }
+      }
+
+      // 4. Standalone Tournaments subcollection (strictly isolated under owner UID)
+      match /tournaments/{tournamentId} {
+        allow get: if isOwner(userId) && isValidId(tournamentId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(tournamentId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'name', 'format', 'totalOvers', 'maxOversPerBowler',
+                           'venue', 'tournamentJson', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'format', 'totalOvers', 'maxOversPerBowler',
+                           'venue', 'tournamentJson', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidTournament(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(tournamentId) &&
+                         isValidTournament(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'format', 'totalOvers', 'maxOversPerBowler',
+                           'venue', 'tournamentJson', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(tournamentId);
       }
     }
   }

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SportsCricket
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -54,6 +55,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -85,12 +88,16 @@ import com.example.ui.components.LivePulseBadge
 import com.example.ui.components.ManageSquadsDialog
 import com.example.ui.components.MatchSummaryShareDialog
 import com.example.ui.components.ReplaceBatterDialog
+import com.example.ui.components.ScoreCelebrationBadge
+import com.example.ui.components.ScoreboardCelebrationOverlay
 import com.example.ui.components.SelectBowlerDialog
 import com.example.ui.components.ShotZonePickerDialog
 import com.example.ui.components.StartSecondInningsDialog
 import com.example.ui.components.SuperOverDialog
 import com.example.ui.components.WicketDialog
 import com.example.ui.components.WinProbabilityBar
+import com.example.ui.components.rememberScoreFxState
+import com.example.ui.components.scoreCounterMotion
 import com.example.ui.localization.AppLanguage
 import com.example.ui.localization.LocalAppStrings
 import com.example.ui.theme.BoundaryCyan
@@ -117,6 +124,7 @@ fun LiveScoreScreen(
     onStartSuperOver: (sourceMatch: CricketMatch, battingFirstTeam: String, opener1: String, opener2: String, openingBowler: String) -> Unit,
     onUpdateSquads: (teamASquad: List<String>, teamBSquad: List<String>, teamARenames: Map<String, String>, teamBRenames: Map<String, String>) -> Unit,
     onNewMatchClick: () -> Unit,
+    onApplyDlsTarget: ((revisedOvers: Int, revisedTarget: Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -130,6 +138,7 @@ fun LiveScoreScreen(
     var showSuperOverDialog by remember { mutableStateOf(false) }
     var showManageSquadsDialog by remember { mutableStateOf(false) }
     var showDrsDialog by remember { mutableStateOf(false) }
+    var showDlsDialog by remember { mutableStateOf(false) }
     var showShareDialog by remember { mutableStateOf(false) }
     var showConfirmEndInnings by remember { mutableStateOf(false) }
     var shortRunArmed by remember { mutableStateOf(false) }
@@ -182,6 +191,16 @@ fun LiveScoreScreen(
     val winProb = remember(match.id, inn.runs, inn.wickets, inn.legalBalls, match.target, match.status) {
         CricketEngine.winProbabilityBatting(match, inn)
     }
+    val lastBallLabel = inn.currentOverLabels.lastOrNull()
+        ?: inn.overSummaries.lastOrNull()?.labels?.lastOrNull()
+        ?: ""
+    val scoreFx = rememberScoreFxState(
+        matchId = match.id,
+        runs = inn.runs,
+        wickets = inn.wickets,
+        sequence = snap.nextSequence,
+        lastBallLabel = lastBallLabel
+    )
 
     fun vibrateIfEnabled(strong: Boolean = false) {
         if (hapticsEnabled) {
@@ -205,31 +224,31 @@ fun LiveScoreScreen(
         showShareDialog = true
     }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Broadcast Scoreboard Header Card
-        item {
+    val batColorHex = match.teamColorHexFor(inn.battingTeam)
+    val bowlColorHex = match.teamColorHexFor(inn.bowlingTeam)
+    val batColor = com.example.domain.DlsAndSeries.parseColorHexOrNull(batColorHex)?.let { Color(it) }
+    val bowlColor = com.example.domain.DlsAndSeries.parseColorHexOrNull(bowlColorHex)?.let { Color(it) }
+
+    val scoreboardHeader: @Composable () -> Unit = {
             Card(
                 shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    MaterialTheme.colorScheme.surfaceContainer,
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.surfaceContainer,
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    )
                                 )
                             )
-                        )
-                        .padding(16.dp)
-                ) {
+                            .padding(16.dp)
+                    ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -281,7 +300,42 @@ fun LiveScoreScreen(
                                 }
                             }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            if (match.statusEnum != MatchStatus.COMPLETED) {
+                                Surface(
+                                    onClick = { showDlsDialog = true },
+                                    shape = RoundedCornerShape(99.dp),
+                                    color = if (snap.dlsAppliedTarget > 0) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("header_dls_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.WaterDrop,
+                                            contentDescription = "Open DLS rain target calculator",
+                                            tint = if (snap.dlsAppliedTarget > 0) MaterialTheme.colorScheme.onPrimary
+                                            else MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "DLS",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (snap.dlsAppliedTarget > 0) MaterialTheme.colorScheme.onPrimary
+                                            else MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                }
+                            }
                             IconButton(
                                 onClick = ::shareScorecard,
                                 modifier = Modifier.testTag("score_share_button")
@@ -307,11 +361,20 @@ fun LiveScoreScreen(
                     }
 
                     Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "${inn.battingTeam.uppercase()} • ${if (match.currentInnings.toInt() == 2) strings.secondInnings else strings.firstInnings}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (batColor != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .background(batColor, androidx.compose.foundation.shape.CircleShape)
+                            )
+                        }
+                        Text(
+                            text = "${inn.battingTeam.uppercase()} • ${if (match.currentInnings.toInt() == 2) strings.secondInnings else strings.firstInnings}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = batColor ?: MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -325,17 +388,24 @@ fun LiveScoreScreen(
                                     (slideInVertically { -it / 3 } + fadeIn()) togetherWith
                                         (slideOutVertically { it / 3 } + fadeOut())
                                 },
+                                modifier = Modifier.scoreCounterMotion(scoreFx),
                                 label = "score_tick"
                             ) { scoreText ->
+                                val baseColor = MaterialTheme.colorScheme.onSurface
+                                val tintedColor = if (scoreFx.tintAlpha > 0f && scoreFx.accentColor != Color.Transparent) {
+                                    lerp(baseColor, scoreFx.accentColor, scoreFx.tintAlpha)
+                                } else {
+                                    baseColor
+                                }
                                 Text(
                                     text = scoreText,
                                     style = MaterialTheme.typography.displayLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = tintedColor
                                 )
                             }
                             Spacer(Modifier.width(10.dp))
                             Text(
-                                text = "(${inn.oversText}${if (match.totalOvers > 0) "/${match.totalOvers}" else ""} ov" +
+                                text = "(${inn.oversText}${if (match.effectiveTotalOvers > 0) "/${match.effectiveTotalOvers}" else ""} ov" +
                                     (if (snap.isSuperOver) " • ${strings.dialogs.superOverWktLimitHint}" else "") + ")",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -376,7 +446,9 @@ fun LiveScoreScreen(
                         WinProbabilityBar(
                             battingCode = inn.battingCode,
                             bowlingCode = inn.bowlingCode,
-                            battingProbability = winProb
+                            battingProbability = winProb,
+                            battingColor = batColor,
+                            bowlingColor = bowlColor
                         )
                     }
 
@@ -432,10 +504,23 @@ fun LiveScoreScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    }
+                    ScoreboardCelebrationOverlay(
+                        fx = scoreFx,
+                        modifier = Modifier.matchParentSize()
+                    )
+                    ScoreCelebrationBadge(
+                        fx = scoreFx,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 14.dp)
+                    )
                 }
             }
-        }
+    }
 
+    val statusBanners: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // Match Completed — 1-Tap Broadcast Summary Image Poster CTA
         if (match.statusEnum == MatchStatus.COMPLETED) {
             val posterTitle = when (strings.language) {
@@ -450,27 +535,25 @@ fun LiveScoreScreen(
                 AppLanguage.URDU -> "امیج دیکھیں اور شیئر"
                 AppLanguage.ENGLISH -> "Share Poster"
             }
-            item {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(posterTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            Text(match.resultText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Button(onClick = { showShareDialog = true }, modifier = Modifier.testTag("completed_share_poster_button")) {
-                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(sharePosterBtn, style = MaterialTheme.typography.labelMedium)
-                        }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(posterTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text(match.resultText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = { showShareDialog = true }, modifier = Modifier.testTag("completed_share_poster_button")) {
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(sharePosterBtn, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -478,28 +561,26 @@ fun LiveScoreScreen(
 
         // Tie / Super Over hint banner
         if (match.statusEnum == MatchStatus.COMPLETED && match.resultText.contains("Tied", ignoreCase = true)) {
-            item {
-                Surface(
-                    color = BroadcastGold.copy(alpha = 0.18f),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
+            Surface(
+                color = BroadcastGold.copy(alpha = 0.18f),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(strings.tiedTitle, style = MaterialTheme.typography.titleMedium, color = BroadcastGold)
+                        Text(strings.tiedBody, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    FilledTonalButton(
+                        onClick = { showSuperOverDialog = true },
+                        modifier = Modifier.testTag("start_super_over_button")
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(strings.tiedTitle, style = MaterialTheme.typography.titleMedium, color = BroadcastGold)
-                            Text(strings.tiedBody, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        FilledTonalButton(
-                            onClick = { showSuperOverDialog = true },
-                            modifier = Modifier.testTag("start_super_over_button")
-                        ) {
-                            Text(strings.superOver)
-                        }
+                        Text(strings.superOver)
                     }
                 }
             }
@@ -507,28 +588,26 @@ fun LiveScoreScreen(
 
         // Innings Break / Completed Action Banner
         if (match.statusEnum == MatchStatus.INNINGS_BREAK) {
-            item {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(strings.inningsBreak, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            Text(
-                                "Target ${match.target} ${strings.runsWord} — ${inn.bowlingTeam}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                        Button(onClick = { showStart2ndInnings = true }, modifier = Modifier.testTag("start_second_innings_button")) {
-                            Text(strings.start2ndInn)
-                        }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(strings.inningsBreak, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text(
+                            "Target ${match.target} ${strings.runsWord} — ${inn.bowlingTeam}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                    Button(onClick = { showStart2ndInnings = true }, modifier = Modifier.testTag("start_second_innings_button")) {
+                        Text(strings.start2ndInn)
                     }
                 }
             }
@@ -536,108 +615,30 @@ fun LiveScoreScreen(
 
         // Need New Bowler Prompt
         if (snap.needNewBowler && canScore) {
-            item {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(strings.overComplete, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
-                            Text(strings.selectBowlerPrompt, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
-                        }
-                        Button(onClick = { showBowlerDialog = true }, modifier = Modifier.testTag("pick_next_bowler_button")) {
-                            Text(strings.chooseBowler)
-                        }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(strings.overComplete, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        Text(strings.selectBowlerPrompt, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                    }
+                    Button(onClick = { showBowlerDialog = true }, modifier = Modifier.testTag("pick_next_bowler_button")) {
+                        Text(strings.chooseBowler)
                     }
                 }
             }
         }
-
-        // Batters at the Crease
-        item {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(strings.batters, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(2f))
-                        Text("R(B)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(64.dp), textAlign = TextAlign.End)
-                        Text("4s/6s", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(50.dp), textAlign = TextAlign.End)
-                        Text("SR", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(50.dp), textAlign = TextAlign.End)
-                    }
-                    BatterLine(
-                        name = inn.striker.name,
-                        runs = inn.striker.runs,
-                        balls = inn.striker.balls,
-                        fours = inn.striker.fours,
-                        sixes = inn.striker.sixes,
-                        sr = inn.striker.strikeRate,
-                        isStriker = true,
-                        showStar = !inn.striker.isOut && match.statusEnum != MatchStatus.COMPLETED,
-                        onClick = { if (canScore) replaceTargetIsStriker = true }
-                    )
-                    BatterLine(
-                        name = inn.nonStriker.name,
-                        runs = inn.nonStriker.runs,
-                        balls = inn.nonStriker.balls,
-                        fours = inn.nonStriker.fours,
-                        sixes = inn.nonStriker.sixes,
-                        sr = inn.nonStriker.strikeRate,
-                        isStriker = false,
-                        showStar = false,
-                        onClick = { if (canScore) replaceTargetIsStriker = false }
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    val bw = inn.currentBowler
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = canScore) { showBowlerDialog = true }
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1.8f)) {
-                            Text(strings.bowler, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                            Text(bw.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Text("${bw.wickets}-${bw.runsConceded}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(64.dp), textAlign = TextAlign.End)
-                        Text("${bw.oversText} ov", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(56.dp), textAlign = TextAlign.End)
-                        Text("%.1f".format(bw.economy), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.width(46.dp), textAlign = TextAlign.End)
-                    }
-                }
-            }
         }
+    }
 
-        // Current Over Ball Strip (with exact overRuns!)
-        item {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                CurrentOverStrip(
-                    overNumber = inn.legalBalls / 6,
-                    labels = inn.currentOverLabels,
-                    overRuns = inn.currentOverTotalRuns,
-                    modifier = Modifier.padding(14.dp)
-                )
-            }
-        }
-
-        // Ergonomic Broadcast Scoring Keypad
-        item {
+    val scoringKeypadCard: @Composable () -> Unit = {
             Card(
                 shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -701,6 +702,12 @@ fun LiveScoreScreen(
                                 leadingIcon = { Icon(Icons.Rounded.Group, contentDescription = null, modifier = Modifier.size(16.dp)) },
                                 label = { Text(strings.dialogs.manageSquadsButton, style = MaterialTheme.typography.labelSmall) },
                                 modifier = Modifier.testTag("open_manage_squads_chip")
+                            )
+                            FilterChip(
+                                selected = snap.dlsAppliedTarget > 0,
+                                onClick = { showDlsDialog = true },
+                                label = { Text("DLS", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("open_dls_chip")
                             )
                             AppLanguage.entries.forEach { lang ->
                                 FilterChip(
@@ -797,9 +804,128 @@ fun LiveScoreScreen(
                     }
                 }
             }
-        }
+    }
 
-        item { Spacer(Modifier.height(80.dp)) }
+    val battersBowlerCard: @Composable () -> Unit = {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(strings.batters, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(2f))
+                        Text("R(B)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(64.dp), textAlign = TextAlign.End)
+                        Text("4s/6s", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(50.dp), textAlign = TextAlign.End)
+                        Text("SR", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(50.dp), textAlign = TextAlign.End)
+                    }
+                    BatterLine(
+                        name = inn.striker.name,
+                        runs = inn.striker.runs,
+                        balls = inn.striker.balls,
+                        fours = inn.striker.fours,
+                        sixes = inn.striker.sixes,
+                        sr = inn.striker.strikeRate,
+                        isStriker = true,
+                        showStar = !inn.striker.isOut && match.statusEnum != MatchStatus.COMPLETED,
+                        onClick = { if (canScore) replaceTargetIsStriker = true }
+                    )
+                    BatterLine(
+                        name = inn.nonStriker.name,
+                        runs = inn.nonStriker.runs,
+                        balls = inn.nonStriker.balls,
+                        fours = inn.nonStriker.fours,
+                        sixes = inn.nonStriker.sixes,
+                        sr = inn.nonStriker.strikeRate,
+                        isStriker = false,
+                        showStar = false,
+                        onClick = { if (canScore) replaceTargetIsStriker = false }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    val bw = inn.currentBowler
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = canScore) { showBowlerDialog = true }
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1.8f)) {
+                            Text(strings.bowler, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            Text(bw.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text("${bw.wickets}-${bw.runsConceded}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(64.dp), textAlign = TextAlign.End)
+                        Text("${bw.oversText} ov", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(56.dp), textAlign = TextAlign.End)
+                        Text("%.1f".format(bw.economy), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.width(46.dp), textAlign = TextAlign.End)
+                    }
+                }
+            }
+    }
+
+    val currentOverCard: @Composable () -> Unit = {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                CurrentOverStrip(
+                    overNumber = inn.legalBalls / 6,
+                    labels = inn.currentOverLabels,
+                    overRuns = inn.currentOverTotalRuns,
+                    modifier = Modifier.padding(14.dp)
+                )
+            }
+    }
+
+    val hasBanner = match.statusEnum == MatchStatus.COMPLETED ||
+        match.statusEnum == MatchStatus.INNINGS_BREAK ||
+        (snap.needNewBowler && canScore)
+
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isBroadcastWide = maxWidth >= 680.dp
+        if (isBroadcastWide) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                LazyColumn(
+                    modifier = Modifier.weight(1.15f),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item { scoreboardHeader() }
+                    if (hasBanner) item { statusBanners() }
+                    item { scoringKeypadCard() }
+                    item { Spacer(Modifier.height(64.dp)) }
+                }
+                LazyColumn(
+                    modifier = Modifier.weight(0.85f),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item { battersBowlerCard() }
+                    item { currentOverCard() }
+                    item { Spacer(Modifier.height(64.dp)) }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item { scoreboardHeader() }
+                if (hasBanner) item { statusBanners() }
+                item { scoringKeypadCard() }
+                item { battersBowlerCard() }
+                item { currentOverCard() }
+                item { Spacer(Modifier.height(80.dp)) }
+            }
+        }
     }
 
     if (pendingRunsForShotZone != null) {
@@ -829,6 +955,14 @@ fun LiveScoreScreen(
                 showDrsDialog = false
                 onRecordDrsReview(byBatting, outcome)
             }
+        )
+    }
+
+    if (showDlsDialog) {
+        com.example.ui.components.DlsCalculatorDialog(
+            activeMatch = match,
+            onApplyToMatch = onApplyDlsTarget,
+            onDismiss = { showDlsDialog = false }
         )
     }
 

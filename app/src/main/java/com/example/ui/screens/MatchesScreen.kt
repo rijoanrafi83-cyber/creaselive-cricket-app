@@ -21,18 +21,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SportsCricket
 import androidx.compose.material.icons.rounded.Stadium
+import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -92,6 +95,7 @@ private enum class MatchFilterOption(val label: String) {
 @Composable
 fun MatchesScreen(
     matchesState: UiState<List<CricketMatch>>,
+    tournamentsState: UiState<List<com.example.data.model.CricketTournament>>,
     selectedMatchId: String?,
     isGuestMode: Boolean,
     onSignInWithGoogle: () -> Unit,
@@ -99,6 +103,29 @@ fun MatchesScreen(
     onNewMatchClick: () -> Unit,
     onDeleteMatch: (String) -> Unit,
     onOpenRules: () -> Unit,
+    onCreateTournament: (
+        name: String,
+        format: MatchFormat,
+        totalOvers: Int,
+        maxOversPerBowler: Int,
+        venue: String,
+        drsPerTeam: Int,
+        doubleRoundRobin: Boolean,
+        teams: List<com.example.data.model.TournamentTeam>
+    ) -> Unit,
+    onSaveTournament: (com.example.data.model.CricketTournament) -> Unit,
+    onDeleteTournament: (String) -> Unit,
+    onStartFixtureMatch: (
+        tournament: com.example.data.model.CricketTournament,
+        fixture: com.example.data.model.TournamentFixture,
+        tossWinner: String,
+        tossDecision: com.example.data.model.TossDecision,
+        opener1: String,
+        opener2: String,
+        openingBowler: String,
+        pitch: String,
+        umpires: String
+    ) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -112,6 +139,16 @@ fun MatchesScreen(
     var matchPendingDelete by remember { mutableStateOf<CricketMatch?>(null) }
     var matchPendingShare by remember { mutableStateOf<CricketMatch?>(null) }
     var matchPendingPreview by remember { mutableStateOf<CricketMatch?>(null) }
+    var showStandingsDialog by remember { mutableStateOf(false) }
+    var showDlsDialog by remember { mutableStateOf(false) }
+    var showCreateTournamentDialog by remember { mutableStateOf(false) }
+    var activeTournamentId by remember { mutableStateOf<String?>(null) }
+    var pendingFixtureStart by remember { mutableStateOf<Pair<com.example.data.model.CricketTournament, com.example.data.model.TournamentFixture>?>(null) }
+
+    val allTournaments = (tournamentsState as? UiState.Success)?.data ?: emptyList()
+    val activeTournament = remember(allTournaments, activeTournamentId) {
+        allTournaments.firstOrNull { it.id == activeTournamentId }
+    }
 
     fun shareMatch(match: CricketMatch) {
         matchPendingShare = match
@@ -215,18 +252,29 @@ fun MatchesScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Spacer(Modifier.height(12.dp))
-                            Button(
-                                onClick = onNewMatchClick,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                ),
-                                modifier = Modifier.testTag("hero_new_match_button")
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(strings.newMatch, fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = onNewMatchClick,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    modifier = Modifier.testTag("hero_new_match_button")
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.newMatch, fontWeight = FontWeight.Bold)
+                                }
+                                FilledTonalButton(
+                                    onClick = { showCreateTournamentDialog = true },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.testTag("hero_new_tournament_button")
+                                ) {
+                                    Icon(Icons.Rounded.EmojiEvents, contentDescription = null, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("New Tournament", fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }
@@ -275,18 +323,118 @@ fun MatchesScreen(
 
         // Section header
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(strings.yourMatches, style = MaterialTheme.typography.headlineMedium)
-                FilledTonalButton(
-                    onClick = onOpenRules,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("matches_mcc_rules_button")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(strings.mccRules, style = MaterialTheme.typography.labelMedium)
+                    Text(strings.yourMatches, style = MaterialTheme.typography.headlineMedium)
+                    FilledTonalButton(
+                        onClick = onOpenRules,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("matches_mcc_rules_button")
+                    ) {
+                        Text(strings.mccRules, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = { showCreateTournamentDialog = true },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("matches_create_tournament_button")
+                    ) {
+                        Icon(Icons.Rounded.EmojiEvents, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Create Tournament", style = MaterialTheme.typography.labelMedium)
+                    }
+                    FilledTonalButton(
+                        onClick = { showDlsDialog = true },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("matches_dls_button")
+                    ) {
+                        Icon(Icons.Rounded.WaterDrop, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("DLS Calculator", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+
+        // Dedicated Tournaments section
+        if (allTournaments.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Tournaments (${allTournaments.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    allTournaments.forEach { tn ->
+                        val st = com.example.data.model.TournamentCodec.computeStandings(tn, allSuccessMatches)
+                        Surface(
+                            onClick = { activeTournamentId = tn.id },
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth().testTag("tournament_card_${tn.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(MaterialTheme.colorScheme.primaryContainer),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.EmojiEvents,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Column {
+                                        Text(
+                                            tn.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            "${tn.formatEnum.label} • ${tn.totalOvers} ov • ${tn.teams.size} teams • ${st.completedMatches}/${st.totalMatches} done",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Text(
+                                    "Open",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -481,6 +629,64 @@ fun MatchesScreen(
             }
         )
     }
+
+    if (showStandingsDialog) {
+        com.example.ui.components.SeriesStandingsDialog(
+            matches = allSuccessMatches,
+            onDismiss = { showStandingsDialog = false }
+        )
+    }
+
+    if (showDlsDialog) {
+        com.example.ui.components.DlsCalculatorDialog(
+            activeMatch = null,
+            onApplyToMatch = null,
+            onDismiss = { showDlsDialog = false }
+        )
+    }
+
+    if (showCreateTournamentDialog) {
+        com.example.ui.components.CreateTournamentDialog(
+            onDismiss = { showCreateTournamentDialog = false },
+            onCreate = { name, format, overs, maxB, venue, drs, doubleRR, teams ->
+                showCreateTournamentDialog = false
+                onCreateTournament(name, format, overs, maxB, venue, drs, doubleRR, teams)
+            }
+        )
+    }
+
+    activeTournament?.let { tn ->
+        com.example.ui.components.TournamentHubDialog(
+            tournament = tn,
+            allMatches = allSuccessMatches,
+            onDismiss = { activeTournamentId = null },
+            onSaveTournament = onSaveTournament,
+            onDeleteTournament = { id ->
+                activeTournamentId = null
+                onDeleteTournament(id)
+            },
+            onStartFixture = { tournament, fixture ->
+                pendingFixtureStart = tournament to fixture
+            },
+            onOpenMatch = { matchId ->
+                activeTournamentId = null
+                onSelectMatch(matchId)
+            }
+        )
+    }
+
+    pendingFixtureStart?.let { (tn, fx) ->
+        com.example.ui.components.StartTournamentFixtureDialog(
+            tournament = tn,
+            fixture = fx,
+            onDismiss = { pendingFixtureStart = null },
+            onStart = { tossW, tossD, o1, o2, bw, pitch, ump ->
+                pendingFixtureStart = null
+                activeTournamentId = null
+                onStartFixtureMatch(tn, fx, tossW, tossD, o1, o2, bw, pitch, ump)
+            }
+        )
+    }
 }
 
 @Composable
@@ -578,12 +784,35 @@ private fun MatchSummaryCard(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = match.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                val colorA = com.example.domain.DlsAndSeries.parseColorHexOrNull(snap.teamAColorHex)
+                val colorB = com.example.domain.DlsAndSeries.parseColorHexOrNull(snap.teamBColorHex)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (colorA != null) {
+                        Box(Modifier.size(8.dp).background(Color(colorA), CircleShape))
+                    }
+                    if (colorB != null) {
+                        Box(Modifier.size(8.dp).background(Color(colorB), CircleShape))
+                    }
+                    Text(
+                        text = match.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+                if (snap.seriesName.isNotBlank()) {
+                    Text(
+                        text = snap.seriesName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)

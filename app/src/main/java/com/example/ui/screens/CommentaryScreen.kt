@@ -20,9 +20,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Share
+import com.example.data.model.MatchStatus
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -86,6 +88,7 @@ fun CommentaryScreen(
     match: CricketMatch?,
     ballsState: UiState<List<BallEvent>>,
     onSpeakCommentary: (String) -> Unit,
+    onEditDelivery: ((ballSequence: Long, input: com.example.data.model.DeliveryInput) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -94,6 +97,7 @@ fun CommentaryScreen(
     var filter by remember { mutableStateOf(CommentaryFilter.ALL) }
     var scorecardInnings by remember { mutableIntStateOf(1) }
     var showShareDialog by remember { mutableStateOf(false) }
+    var ballPendingEdit by remember { mutableStateOf<BallEvent?>(null) }
 
     if (match == null) {
         Box(modifier = modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -191,7 +195,12 @@ fun CommentaryScreen(
                         }
                     } else {
                         items(filteredBalls, key = { it.id.ifBlank { "seq_${it.sequence}" } }) { ball ->
-                            CommentaryCard(ball = ball, onSpeak = { onSpeakCommentary(ball.commentary) })
+                            val canEdit = match.statusEnum != MatchStatus.COMPLETED && onEditDelivery != null
+                            CommentaryCard(
+                                ball = ball,
+                                onSpeak = { onSpeakCommentary(ball.commentary) },
+                                onEdit = if (canEdit) ({ ballPendingEdit = ball }) else null
+                            )
                         }
                     }
                     item { Spacer(Modifier.height(80.dp)) }
@@ -452,6 +461,15 @@ fun CommentaryScreen(
             onDismiss = { showShareDialog = false }
         )
     }
+
+    val editing = ballPendingEdit
+    if (editing != null && onEditDelivery != null) {
+        com.example.ui.components.EditDeliveryDialog(
+            ball = editing,
+            onSave = { input -> onEditDelivery(editing.sequence, input) },
+            onDismiss = { ballPendingEdit = null }
+        )
+    }
 }
 
 @Composable
@@ -490,7 +508,11 @@ private fun MatchInfoStrip(
 }
 
 @Composable
-private fun CommentaryCard(ball: BallEvent, onSpeak: () -> Unit) {
+private fun CommentaryCard(
+    ball: BallEvent,
+    onSpeak: () -> Unit,
+    onEdit: (() -> Unit)? = null
+) {
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -537,7 +559,7 @@ private fun CommentaryCard(ball: BallEvent, onSpeak: () -> Unit) {
                             text = ball.milestoneTag,
                             style = MaterialTheme.typography.labelSmall,
                             color = BroadcastGold,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                     }
                 }
@@ -547,13 +569,28 @@ private fun CommentaryCard(ball: BallEvent, onSpeak: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            IconButton(onClick = onSpeak) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                    contentDescription = "Read commentary aloud",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                IconButton(onClick = onSpeak) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                        contentDescription = "Read commentary aloud",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                if (onEdit != null) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.testTag("edit_ball_${ball.sequence}")
+                    ) {
+                        Icon(
+                            imageVector = androidx.compose.material.icons.Icons.Rounded.Edit,
+                            contentDescription = "Edit this delivery",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
             }
         }
     }

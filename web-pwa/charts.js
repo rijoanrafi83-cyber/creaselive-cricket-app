@@ -246,6 +246,10 @@ export function svgIcon(name, size = 18, opts = {}) {
       ["path", { d: "M13.2 2.8L4.5 13.2h6.8l-1 8 9.2-10.4h-6.8l.5-8Z", fill: "currentColor", "fill-opacity": "0.32" }],
       ["path", { d: "M13.2 2.8L4.5 13.2h6.8l-1 8 9.2-10.4h-6.8l.5-8Z" }]
     ],
+    droplet: [
+      ["path", { d: "M12 3.2C12 3.2 6 10 6 14.3a6 6 0 0 0 12 0C18 10 12 3.2 12 3.2Z", fill: "currentColor", "fill-opacity": duotoneOpacity }],
+      ["path", { d: "M12 3.2C12 3.2 6 10 6 14.3a6 6 0 0 0 12 0C18 10 12 3.2 12 3.2Z" }]
+    ],
     sparkles: [
       ["path", { d: "M12 3.2l1.6 4.7 4.7 1.6-4.7 1.6L12 15.8l-1.6-4.7-4.7-1.6 4.7-1.6L12 3.2Z", fill: "currentColor", "fill-opacity": "0.3" }],
       ["path", { d: "M12 3.2l1.6 4.7 4.7 1.6-4.7 1.6L12 15.8l-1.6-4.7-4.7-1.6 4.7-1.6L12 3.2Z" }],
@@ -323,19 +327,23 @@ export function currentOverStrip(inn, t) {
   ]);
 }
 
-export function winProbabilityBar(batCode, bowlCode, batProb, label = "Win Probability") {
+export function winProbabilityBar(batCode, bowlCode, batProb, label = "Win Probability", batColor = "", bowlColor = "") {
   const clamped = Math.max(0.02, Math.min(0.98, Number(batProb ?? 0.5)));
   const batPct = Math.round(clamped * 100);
   const bowlPct = 100 - batPct;
+  const batStyle = batColor ? { color: batColor } : {};
+  const bowlStyle = bowlColor ? { color: bowlColor } : {};
+  const fillBatStyle = batColor ? { width: `${batPct}%`, background: batColor } : { width: `${batPct}%` };
+  const fillBowlStyle = bowlColor ? { width: `${bowlPct}%`, background: bowlColor } : { width: `${bowlPct}%` };
   return el("div", { className: "winprob" }, [
     el("div", { className: "row-between tiny" }, [
-      el("span", { className: "wp-bat", text: `${batCode} ${batPct}%` }),
+      el("span", { className: "wp-bat", style: batStyle, text: `${batCode} ${batPct}%` }),
       el("span", { className: "muted", text: label }),
-      el("span", { className: "wp-bowl", text: `${bowlPct}% ${bowlCode}` })
+      el("span", { className: "wp-bowl", style: bowlStyle, text: `${bowlPct}% ${bowlCode}` })
     ]),
     el("div", { className: "wp-track" }, [
-      el("div", { className: "wp-fill-bat", style: { width: `${batPct}%` } }),
-      el("div", { className: "wp-fill-bowl", style: { width: `${bowlPct}%` } })
+      el("div", { className: "wp-fill-bat", style: fillBatStyle }),
+      el("div", { className: "wp-fill-bowl", style: fillBowlStyle })
     ])
   ]);
 }
@@ -759,9 +767,20 @@ export async function renderMatchSummaryPoster(match, snap) {
 
   const i1 = snap?.innings1;
   const i2 = snap?.innings2;
-  drawScoreBox(420, i1?.bt || match.teamA, i1?.bc || match.teamACode, match.innings1Score || 0, match.innings1Wickets || 0, match.innings1Balls || 0, "#10B981");
+  const colorFor = (name, code, fallback) => {
+    const q = String(name || "").trim().toLowerCase();
+    const qc = String(code || "").trim().toLowerCase();
+    if (snap?.colorA && (q === String(match.teamA || "").trim().toLowerCase() || qc === String(match.teamACode || "").trim().toLowerCase())) {
+      return snap.colorA;
+    }
+    if (snap?.colorB && (q === String(match.teamB || "").trim().toLowerCase() || qc === String(match.teamBCode || "").trim().toLowerCase())) {
+      return snap.colorB;
+    }
+    return fallback;
+  };
+  drawScoreBox(420, i1?.bt || match.teamA, i1?.bc || match.teamACode, match.innings1Score || 0, match.innings1Wickets || 0, match.innings1Balls || 0, colorFor(i1?.bt, i1?.bc, "#10B981"));
   if (i2 || (match.innings2Balls || 0) > 0 || (match.innings2Score || 0) > 0) {
-    drawScoreBox(640, i2?.bt || match.teamB, i2?.bc || match.teamBCode, match.innings2Score || 0, match.innings2Wickets || 0, match.innings2Balls || 0, "#06B6D4");
+    drawScoreBox(640, i2?.bt || match.teamB, i2?.bc || match.teamBCode, match.innings2Score || 0, match.innings2Wickets || 0, match.innings2Balls || 0, colorFor(i2?.bt, i2?.bc, "#06B6D4"));
   }
 
   // Result banner
@@ -816,4 +835,180 @@ export async function shareTextOrCopy(title, text) {
 
 export async function shareCareerCard(profile) {
   return shareTextOrCopy("CreaseLive Career Card", formatPlayerShareCard(profile));
+}
+
+export async function renderFullScorecardPoster(match, snap) {
+  const inningsList = [snap?.innings1, snap?.innings2].filter(Boolean);
+  const W = 1080;
+  const rowH = 38;
+  let totalH = 260;
+  for (const inn of inningsList) {
+    const batRows = Math.min(12, (inn.bat || []).length);
+    const bwlRows = Math.min(10, (inn.bwl || []).length);
+    totalH += 135 + (batRows + 2) * rowH + 60 + (bwlRows + 1) * rowH + 64;
+  }
+  totalH += 90;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = totalH;
+  const ctx = canvas.getContext("2d");
+
+  ctx.fillStyle = "#F8FAF9";
+  ctx.fillRect(0, 0, W, totalH);
+
+  const primary = snap?.colorA || "#0F6E56";
+  const colorFor = (name, code, fallback) => {
+    const q = String(name || "").trim().toLowerCase();
+    const qc = String(code || "").trim().toLowerCase();
+    if (snap?.colorA && (q === String(match.teamA || "").trim().toLowerCase() || qc === String(match.teamACode || "").trim().toLowerCase())) return snap.colorA;
+    if (snap?.colorB && (q === String(match.teamB || "").trim().toLowerCase() || qc === String(match.teamBCode || "").trim().toLowerCase())) return snap.colorB;
+    return fallback;
+  };
+
+  // Header band
+  ctx.fillStyle = primary;
+  ctx.fillRect(0, 0, W, 196);
+  ctx.textAlign = "left";
+  ctx.fillStyle = "rgba(255,255,255,0.82)";
+  ctx.font = "700 22px -apple-system, BlinkMacSystemFont, sans-serif";
+  const topMeta = `CREASELIVE FULL SCORECARD${snap?.series ? `  •  ${snap.series.toUpperCase()}` : ""}`;
+  ctx.fillText(topMeta, 56, 56, W - 112);
+
+  ctx.fillStyle = "#FFFFFF";
+  ctx.font = "800 44px 'Plus Jakarta Sans', -apple-system, sans-serif";
+  ctx.fillText(String(match.title || "Match"), 56, 114, W - 112);
+
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.font = "500 24px -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.fillText(`${match.format || "T20I"}  •  ${match.venue || ""}  •  ${match.resultText || ""}`, 56, 158, W - 112);
+
+  let y = 236;
+  for (const inn of inningsList) {
+    const acc = colorFor(inn.bt, inn.bc, inn.n === 1 ? "#0F6E56" : "#0369A1");
+    // Innings card title bar
+    ctx.fillStyle = "#FFFFFF";
+    ctx.strokeStyle = "#E1E7E4";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(44, y, W - 88, 66, 14);
+    else ctx.rect(44, y, W - 88, 66);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = acc;
+    ctx.beginPath();
+    ctx.arc(76, y + 33, 9, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#141A18";
+    ctx.font = "700 28px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText(`${inn.n === 1 ? "1st Innings" : "2nd Innings"} — ${inn.bt}`, 100, y + 43, 560);
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = acc;
+    ctx.font = "800 28px 'JetBrains Mono', monospace";
+    ctx.fillText(`${inn.r}/${inn.w} (${oversText(inn.lb)} ov • RR ${runRate(inn.r, inn.lb)})`, W - 68, y + 43, 380);
+    y += 96;
+
+    // Batting header
+    const colName = 56, colDesc = 330, colR = 720, colB = 795, col4 = 865, col6 = 930, colSR = W - 56;
+    ctx.fillStyle = "#5C6662";
+    ctx.font = "700 18px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText("BATTER", colName, y);
+    ctx.fillText("DISMISSAL", colDesc, y);
+    ctx.textAlign = "right";
+    ctx.fillText("R", colR, y);
+    ctx.fillText("B", colB, y);
+    ctx.fillText("4s", col4, y);
+    ctx.fillText("6s", col6, y);
+    ctx.fillText("SR", colSR, y);
+    y += 12;
+    ctx.strokeStyle = "#D4DCD8";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(56, y); ctx.lineTo(W - 56, y); ctx.stroke();
+    y += 28;
+
+    for (const b of (inn.bat || []).slice(0, 12)) {
+      const sr = (b.b || 0) > 0 ? (((b.r || 0) * 100) / b.b).toFixed(1) : "0.0";
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#141A18";
+      ctx.font = "700 21px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillText(String(b.nm || ""), colName, y, 260);
+      ctx.fillStyle = "#64746E";
+      ctx.font = "500 18px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillText(b.out ? String(b.dt || "out") : "not out", colDesc, y, 330);
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#141A18";
+      ctx.font = "700 21px 'JetBrains Mono', monospace";
+      ctx.fillText(String(b.r || 0), colR, y);
+      ctx.fillStyle = "#5C6662";
+      ctx.font = "500 20px 'JetBrains Mono', monospace";
+      ctx.fillText(String(b.b || 0), colB, y);
+      ctx.fillText(String(b.f4 || 0), col4, y);
+      ctx.fillText(String(b.f6 || 0), col6, y);
+      ctx.fillText(sr, colSR, y);
+      y += rowH;
+    }
+
+    const ex = (inn.wd || 0) + (inn.nb || 0) + (inn.by || 0) + (inn.lby || 0) + (inn.pen || 0);
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#5C6662";
+    ctx.font = "600 19px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText(`Extras: ${ex} (wd ${inn.wd || 0}, nb ${inn.nb || 0}, b ${inn.by || 0}, lb ${inn.lby || 0})`, colName, y, 700);
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#141A18";
+    ctx.font = "800 22px 'JetBrains Mono', monospace";
+    ctx.fillText(`TOTAL ${inn.r}/${inn.w}`, colSR, y);
+    y += 50;
+
+    // Bowling header
+    const bO = 720, bM = 795, bR = 865, bW = 930, bE = W - 56;
+    ctx.fillStyle = "#5C6662";
+    ctx.font = "700 18px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText("BOWLER", colName, y);
+    ctx.textAlign = "right";
+    ctx.fillText("O", bO, y);
+    ctx.fillText("M", bM, y);
+    ctx.fillText("R", bR, y);
+    ctx.fillText("W", bW, y);
+    ctx.fillText("ECON", bE, y);
+    y += 12;
+    ctx.beginPath(); ctx.moveTo(56, y); ctx.lineTo(W - 56, y); ctx.stroke();
+    y += 28;
+
+    for (const bw of (inn.bwl || []).slice(0, 10)) {
+      const ec = (bw.lb || 0) > 0 ? ((bw.r || 0) / (bw.lb / 6)).toFixed(2) : "0.00";
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#141A18";
+      ctx.font = "700 21px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillText(String(bw.nm || ""), colName, y, 420);
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#5C6662";
+      ctx.font = "500 20px 'JetBrains Mono', monospace";
+      ctx.fillText(oversText(bw.lb || 0), bO, y);
+      ctx.fillText(String(bw.m || 0), bM, y);
+      ctx.fillText(String(bw.r || 0), bR, y);
+      ctx.fillStyle = "#141A18";
+      ctx.font = "700 21px 'JetBrains Mono', monospace";
+      ctx.fillText(String(bw.w || 0), bW, y);
+      ctx.fillStyle = "#5C6662";
+      ctx.font = "500 20px 'JetBrains Mono', monospace";
+      ctx.fillText(ec, bE, y);
+      y += rowH;
+    }
+    y += 42;
+  }
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#7D8A85";
+  ctx.font = "600 20px -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.fillText("Scored live on CreaseLive" + (snap?.dlsTarget > 0 ? ` • DLS Target ${snap.dlsTarget} (${snap.dlsOvers} ov)` : ""), W / 2, totalH - 36);
+
+  const dataUrl = canvas.toDataURL("image/png");
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  return { dataUrl, blob };
 }

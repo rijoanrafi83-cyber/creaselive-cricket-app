@@ -53,6 +53,11 @@ export function decodeSnapshot(jsonStr) {
       superOver: Boolean(root.superOver),
       pitch: root.pitch || "Balanced Night Track",
       umpires: root.umpires || "",
+      series: root.series || "",
+      colorA: root.colorA || "",
+      colorB: root.colorB || "",
+      dlsTarget: Number(root.dlsTarget || 0),
+      dlsOvers: Number(root.dlsOvers || 0),
       sqA: Array.isArray(root.sqA) ? [...root.sqA] : [],
       sqB: Array.isArray(root.sqB) ? [...root.sqB] : [],
       innings1: decodeInnings(root.innings1, 1),
@@ -76,6 +81,11 @@ export function encodeSnapshot(snap, includeHistory = true) {
     sqB: snap.sqB || [],
     innings1: { ...snap.innings1, shots: (snap.innings1.shots || []).slice(-80) }
   };
+  if (snap.series) out.series = String(snap.series).trim().slice(0, 60);
+  if (snap.colorA) out.colorA = sanitizeColorHex(snap.colorA);
+  if (snap.colorB) out.colorB = sanitizeColorHex(snap.colorB);
+  if (Number(snap.dlsTarget) > 0) out.dlsTarget = Math.floor(Number(snap.dlsTarget));
+  if (Number(snap.dlsOvers) > 0) out.dlsOvers = Math.floor(Number(snap.dlsOvers));
   if (snap.innings2) {
     out.innings2 = { ...snap.innings2, shots: (snap.innings2.shots || []).slice(-80) };
   }
@@ -195,22 +205,32 @@ export function powerplayPhase(format, currentOverOneBased) {
   return "";
 }
 
+export function effectiveTotalOvers(match, snap) {
+  const s = snap || decodeSnapshot(match?.snapshotJson);
+  const dls = Number(s?.dlsOvers || 0);
+  if (dls > 0) return dls;
+  return Number(match?.totalOvers || 0);
+}
+
 export function requiredRunRate(match, inn) {
-  if (Number(match.currentInnings) !== 2 || !match.target || !match.totalOvers) return null;
+  const totOv = effectiveTotalOvers(match);
+  if (Number(match.currentInnings) !== 2 || !match.target || !totOv) return null;
   const need = Math.max(0, Number(match.target) - inn.r);
-  const ballsLeft = Math.max(0, Number(match.totalOvers) * 6 - inn.lb);
+  const ballsLeft = Math.max(0, totOv * 6 - inn.lb);
   if (ballsLeft <= 0) return null;
   return (need * 6) / ballsLeft;
 }
 
 export function projectedScore(match, inn) {
-  if (!match.totalOvers || !inn.lb) return null;
-  return Math.round((inn.r / inn.lb) * (Number(match.totalOvers) * 6));
+  const totOv = effectiveTotalOvers(match);
+  if (!totOv || !inn.lb) return null;
+  return Math.round((inn.r / inn.lb) * (totOv * 6));
 }
 
 export function projectedScoreMatrix(match, inn) {
-  if (!match.totalOvers) return [];
-  const totalBalls = Number(match.totalOvers) * 6;
+  const totOv = effectiveTotalOvers(match);
+  if (!totOv) return [];
+  const totalBalls = totOv * 6;
   const oversLeft = Math.max(0, totalBalls - inn.lb) / 6;
   const curProj = projectedScore(match, inn) ?? inn.r;
   return [
@@ -230,10 +250,11 @@ export function winProbabilityBatting(match, inn, isSuperOver = false) {
   const maxW = isSuperOver ? 2 : 10;
   const wktsInHand = Math.max(0, maxW - inn.w);
   const crr = runRateNum(inn.r, inn.lb);
-  if (Number(match.currentInnings) === 2 && match.target > 0 && match.totalOvers > 0) {
+  const totOv = effectiveTotalOvers(match);
+  if (Number(match.currentInnings) === 2 && match.target > 0 && totOv > 0) {
     const need = Math.max(0, match.target - inn.r);
     if (need <= 0) return 1;
-    const ballsLeft = Math.max(0, match.totalOvers * 6 - inn.lb);
+    const ballsLeft = Math.max(0, totOv * 6 - inn.lb);
     if (ballsLeft <= 0 || wktsInHand <= 0) return 0;
     const rrr = (need * 6) / ballsLeft;
     const rateMargin = Math.max(-12, Math.min(12, crr - rrr));
@@ -248,8 +269,9 @@ export function winProbabilityBatting(match, inn, isSuperOver = false) {
 
 export function formatLiveResultText(match, snap) {
   const inn = activeInnings(snap);
-  const maxBalls = Number(match.totalOvers || 0) > 0 ? Number(match.totalOvers) * 6 : 0;
-  const target = snap.activeInningsNumber === 2 ? (snap.innings1?.r || 0) + 1 : 0;
+  const totOv = effectiveTotalOvers(match, snap);
+  const maxBalls = totOv > 0 ? totOv * 6 : 0;
+  const target = snap.activeInningsNumber === 2 ? (Number(snap.dlsTarget || 0) > 0 ? Number(snap.dlsTarget) : (snap.innings1?.r || 0) + 1) : 0;
   if (snap.activeInningsNumber === 1) {
     return `${snap.superOver ? "Super Over" : "1st Innings"} • ${inn.bt} ${inn.r}/${inn.w} (${oversText(inn.lb)})`;
   }
@@ -725,7 +747,8 @@ export function renamePlayerInSnapshot(snap, teamName, isTeamA, renamesMap) {
 export function createInitialSnapshot({
   teamA, teamACode, teamB, teamBCode, tossWinner, tossDecision, format,
   opener1, opener2, openingBowler, teamASquad = [], teamBSquad = [],
-  pitch = "Balanced Night Track", umpires = "", drsCount = 2, superOver = false
+  pitch = "Balanced Night Track", umpires = "", drsCount = 2, superOver = false,
+  seriesName = "", teamAColorHex = "", teamBColorHex = ""
 }) {
   const safeA = teamA.trim();
   const safeB = teamB.trim();
@@ -758,6 +781,11 @@ export function createInitialSnapshot({
     superOver: Boolean(superOver),
     pitch: (pitch || "").trim() || "Balanced Night Track",
     umpires: (umpires || "").trim(),
+    series: (seriesName || "").trim().slice(0, 60),
+    colorA: sanitizeColorHex(teamAColorHex),
+    colorB: sanitizeColorHex(teamBColorHex),
+    dlsTarget: 0,
+    dlsOvers: 0,
     sqA,
     sqB,
     innings1: {
@@ -988,12 +1016,14 @@ export function computeDelivery(match, snap, input, commentaryLang = "en") {
   }
 
   // Innings / match completion
-  const totalOversLimit = Number(match.totalOvers || 0);
+  const totalOversLimit = effectiveTotalOvers(match, snap);
   const maxBalls = totalOversLimit > 0 ? totalOversLimit * 6 : 0;
   const isAllOut = inn.w >= maxWickets;
   const oversDone = maxBalls > 0 && inn.lb >= maxBalls;
   let newStatus = match.status;
-  let target = Number(match.target || 0);
+  let target = snap.activeInningsNumber === 2 && Number(snap.dlsTarget || 0) > 0
+    ? Number(snap.dlsTarget)
+    : Number(match.target || 0);
   let resultText = match.resultText || "";
 
   if (snap.activeInningsNumber === 1) {
@@ -1095,4 +1125,353 @@ export function computeDelivery(match, snap, input, commentaryLang = "en") {
   };
 
   return { matchPatch, ballId, ballObj, alerts, commentary };
+}
+
+// ---------- Team Jersey Color Palette (9 muted M3 swatches) ----------
+export const TEAM_COLOR_PALETTE = [
+  { label: "Forest", hex: "#0F6E56" },
+  { label: "Royal", hex: "#1D4ED8" },
+  { label: "Crimson", hex: "#B91C1C" },
+  { label: "Emerald", hex: "#047857" },
+  { label: "Gold", hex: "#B45309" },
+  { label: "Plum", hex: "#6D28D9" },
+  { label: "Teal", hex: "#0F766E" },
+  { label: "Slate", hex: "#334155" },
+  { label: "Sky", hex: "#0369A1" }
+];
+
+export function sanitizeColorHex(raw) {
+  const clean = String(raw || "").trim().replace(/^#/, "").toUpperCase();
+  if (clean.length !== 6 || /[^0-9A-F]/.test(clean)) return "";
+  return `#${clean}`;
+}
+
+export function teamColorFor(match, snap, teamNameOrCode) {
+  const s = snap || decodeSnapshot(match?.snapshotJson);
+  if (!s) return "";
+  const q = String(teamNameOrCode || "").trim().toLowerCase();
+  if (!q) return "";
+  if (q === String(match.teamA || "").trim().toLowerCase() || q === String(match.teamACode || "").trim().toLowerCase()) {
+    return sanitizeColorHex(s.colorA);
+  }
+  if (q === String(match.teamB || "").trim().toLowerCase() || q === String(match.teamBCode || "").trim().toLowerCase()) {
+    return sanitizeColorHex(s.colorB);
+  }
+  return "";
+}
+
+// ---------- Standard DLS Resource Table & Target Calculator ----------
+const DLS_CHECKPOINTS = [
+  [50, [100.0, 93.4, 85.1, 74.9, 62.7, 49.0, 34.9, 22.0, 11.9, 4.7]],
+  [45, [95.0, 89.2, 81.8, 72.5, 61.3, 48.4, 34.8, 22.0, 11.9, 4.7]],
+  [40, [89.3, 84.2, 77.8, 69.6, 59.5, 47.6, 34.6, 22.0, 11.9, 4.7]],
+  [35, [82.7, 78.5, 73.0, 66.0, 57.2, 46.4, 34.2, 21.9, 11.9, 4.7]],
+  [30, [75.1, 71.8, 67.3, 61.6, 54.1, 44.7, 33.6, 21.8, 11.9, 4.7]],
+  [25, [66.5, 63.9, 60.5, 56.0, 50.0, 42.2, 32.6, 21.6, 11.9, 4.7]],
+  [20, [56.6, 54.8, 52.4, 49.1, 44.6, 38.6, 30.8, 21.2, 11.9, 4.7]],
+  [18, [52.4, 50.8, 48.8, 45.9, 42.0, 36.8, 29.8, 20.9, 11.8, 4.7]],
+  [15, [45.2, 44.1, 42.6, 40.5, 37.6, 33.5, 27.9, 20.2, 11.8, 4.7]],
+  [12, [37.6, 36.8, 35.8, 34.3, 32.2, 29.2, 25.1, 19.0, 11.6, 4.7]],
+  [10, [32.1, 31.6, 30.8, 29.8, 28.3, 26.1, 22.8, 17.9, 11.4, 4.7]],
+  [8, [26.4, 26.0, 25.5, 24.8, 23.8, 22.3, 20.0, 16.4, 11.0, 4.7]],
+  [6, [20.3, 20.1, 19.8, 19.4, 18.8, 17.9, 16.5, 14.2, 10.2, 4.6]],
+  [5, [17.2, 17.0, 16.8, 16.5, 16.1, 15.4, 14.3, 12.5, 9.4, 4.5]],
+  [4, [13.9, 13.8, 13.7, 13.5, 13.2, 12.7, 11.9, 10.7, 8.4, 4.4]],
+  [3, [10.6, 10.5, 10.4, 10.3, 10.2, 9.9, 9.4, 8.6, 7.1, 4.1]],
+  [2, [7.2, 7.1, 7.1, 7.0, 7.0, 6.8, 6.6, 6.2, 5.4, 3.6]],
+  [1, [3.6, 3.6, 3.6, 3.6, 3.6, 3.5, 3.5, 3.4, 3.1, 2.5]],
+  [0, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]]
+];
+
+export function resourceRemainingPct(oversRemaining, wicketsLost) {
+  const ov = Math.max(0, Math.min(50, Number(oversRemaining || 0)));
+  const w = Math.max(0, Math.min(9, Math.floor(Number(wicketsLost || 0))));
+  if (ov <= 0) return 0;
+  if (ov >= 50) return DLS_CHECKPOINTS[0][1][w];
+  for (let i = 0; i < DLS_CHECKPOINTS.length - 1; i++) {
+    const [hiOv, hiArr] = DLS_CHECKPOINTS[i];
+    const [loOv, loArr] = DLS_CHECKPOINTS[i + 1];
+    if (ov <= hiOv && ov >= loOv) {
+      if (hiOv === loOv) return hiArr[w];
+      const t = (ov - loOv) / (hiOv - loOv);
+      return loArr[w] + (hiArr[w] - loArr[w]) * t;
+    }
+  }
+  return 0;
+}
+
+export function cricketOversToDecimal(oversInput) {
+  const clamped = Math.max(0, Number(oversInput || 0));
+  const whole = Math.floor(clamped);
+  const balls = Math.max(0, Math.min(5, Math.floor((clamped - whole) * 10 + 1e-6)));
+  return whole + balls / 6;
+}
+
+export function computeDls({ format = "T20I", initialOvers = 20, team1Score = 0, team2RevisedOvers = 20, team2WicketsLost = 0, team1OversLost = 0 }) {
+  const safeInitOvers = Math.max(1, Math.min(50, Number(initialOvers || 20)));
+  const safeT1Score = Math.max(0, Math.floor(Number(team1Score || 0)));
+  const safeT1Lost = Math.max(0, Number(team1OversLost || 0));
+  const t1Available = Math.max(0.1, Math.min(safeInitOvers, safeInitOvers - safeT1Lost));
+  const t2Available = Math.max(0.1, Math.min(50, Number(team2RevisedOvers || safeInitOvers)));
+  const r1Full = resourceRemainingPct(safeInitOvers, 0);
+  const r1Lost = safeT1Lost > 0 ? Math.max(0, r1Full - resourceRemainingPct(t1Available, 0)) : 0;
+  const r1 = Math.max(1, r1Full - r1Lost);
+  const r2 = resourceRemainingPct(t2Available, team2WicketsLost);
+  const g50 = format === "T20I" ? 165 : format === "ODI" ? 245 : (safeInitOvers <= 20 ? 165 : 245);
+  let parScore = safeT1Score;
+  if (r2 < r1) parScore = Math.floor(safeT1Score * (r2 / r1));
+  else if (r2 > r1) parScore = safeT1Score + Math.floor(g50 * ((r2 - r1) / 100));
+  parScore = Math.max(0, parScore);
+  const revisedTarget = parScore + 1;
+  const totalBalls = Math.max(0, Math.floor(t2Available * 6 + 1e-6));
+  const ovLabel = `${Math.floor(totalBalls / 6)}.${totalBalls % 6}`;
+  const summary = team2WicketsLost > 0
+    ? `DLS Par: ${parScore} (${team2WicketsLost} wkt) • Target: ${revisedTarget}`
+    : `DLS Revised Target: ${revisedTarget} in ${ovLabel} ov`;
+  return { parScore, revisedTarget, resourceTeam1Pct: r1, resourceTeam2Pct: r2, g50Used: g50, summary };
+}
+
+// ---------- Tournament / Series Points Table ----------
+export function availableSeriesNames(matches) {
+  const seen = new Set();
+  const out = [];
+  for (const m of matches || []) {
+    const snap = decodeSnapshot(m.snapshotJson);
+    const name = String(snap?.series || "").trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(name);
+    }
+  }
+  return out.sort((a, b) => a.localeCompare(b));
+}
+
+export function computeSeriesStandings(matches, seriesName) {
+  const key = String(seriesName || "").trim().toLowerCase();
+  const seriesMatches = (matches || []).filter((m) => {
+    const snap = decodeSnapshot(m.snapshotJson);
+    return String(snap?.series || "").trim().toLowerCase() === key;
+  });
+
+  const map = new Map();
+  const getAcc = (name, code) => {
+    const k = String(name || "").trim().toLowerCase();
+    if (!map.has(k)) {
+      map.set(k, {
+        teamName: String(name || "").trim(),
+        teamCode: String(code || name || "").trim().slice(0, 4).toUpperCase(),
+        played: 0, won: 0, lost: 0, tied: 0, noResult: 0, points: 0,
+        runsScored: 0, oversFaced: 0, runsConceded: 0, oversBowled: 0
+      });
+    }
+    return map.get(k);
+  };
+
+  let completedMatches = 0;
+  for (const m of seriesMatches) {
+    const snap = decodeSnapshot(m.snapshotJson);
+    if (!snap?.innings1) continue;
+    const i1 = snap.innings1;
+    const i2 = snap.innings2;
+    const acc1 = getAcc(i1.bt, i1.bc);
+    const acc2 = getAcc(i1.blt, i1.blc);
+    if (m.status !== "COMPLETED" || !i2) continue;
+    completedMatches += 1;
+
+    const resLower = String(m.resultText || "").toLowerCase();
+    const isNoResult = resLower.includes("no result") || resLower.includes("abandoned");
+    const isTie = resLower.includes("tied");
+    const maxW = maxWicketsFor(snap);
+    const allocatedOvers = Math.max(0, effectiveTotalOvers(m, snap));
+    const i1Overs = allocatedOvers > 0 && i1.w >= maxW ? allocatedOvers : (i1.lb || 0) / 6;
+    const i2Overs = allocatedOvers > 0 && i2.w >= maxW ? allocatedOvers : (i2.lb || 0) / 6;
+
+    acc1.played += 1;
+    acc2.played += 1;
+    if (isNoResult) {
+      acc1.noResult += 1; acc2.noResult += 1;
+      acc1.points += 1; acc2.points += 1;
+      continue;
+    }
+
+    acc1.runsScored += i1.r || 0;
+    acc1.oversFaced += i1Overs;
+    acc1.runsConceded += i2.r || 0;
+    acc1.oversBowled += i2Overs;
+
+    acc2.runsScored += i2.r || 0;
+    acc2.oversFaced += i2Overs;
+    acc2.runsConceded += i1.r || 0;
+    acc2.oversBowled += i1Overs;
+
+    const target = Number(m.target || 0) > 0 ? Number(m.target) : (i1.r || 0) + 1;
+    if (isTie) {
+      acc1.tied += 1; acc2.tied += 1;
+      acc1.points += 1; acc2.points += 1;
+    } else if ((i2.r || 0) >= target) {
+      acc2.won += 1; acc1.lost += 1;
+      acc2.points += 2;
+    } else {
+      acc1.won += 1; acc2.lost += 1;
+      acc1.points += 2;
+    }
+  }
+
+  const rows = [...map.values()].map((a) => ({
+    ...a,
+    netRunRate: (a.oversFaced > 0 ? a.runsScored / a.oversFaced : 0) - (a.oversBowled > 0 ? a.runsConceded / a.oversBowled : 0)
+  })).sort((a, b) =>
+    (b.points - a.points) || (b.won - a.won) || (b.netRunRate - a.netRunRate) || a.teamName.localeCompare(b.teamName)
+  );
+
+  return { seriesName: String(seriesName || "").trim(), totalMatches: seriesMatches.length, completedMatches, rows };
+}
+
+// ---------- Deterministic Ball-Edit Replay ----------
+function ballToDeliveryInput(b, nextBall) {
+  const nextBat = b.wicket && nextBall && nextBall.innings === b.innings && nextBall.batterName !== b.batterName
+    ? nextBall.batterName
+    : "";
+  return {
+    runsBat: Math.max(0, Math.min(12, Number(b.runsBat || 0))),
+    extraType: b.extraType || "NONE",
+    extraRuns: Math.max(0, Math.min(12, Number(b.extraRuns || 0))),
+    isWicket: Boolean(b.wicket),
+    wicketType: b.wicketType || "CAUGHT",
+    dismissedBatterName: b.dismissedBatter || b.batterName,
+    newBatterName: nextBat
+  };
+}
+
+export function replayMatchAfterBallEdit(match, allBallsAsc, editedSequence, editedInput, commentaryLang = "en") {
+  const snap = decodeSnapshot(match.snapshotJson);
+  if (!snap) return null;
+  const sorted = [...(allBallsAsc || [])].sort((a, b) => Number(a.sequence || 0) - Number(b.sequence || 0));
+  const targetBall = sorted.find((b) => Number(b.sequence) === Number(editedSequence));
+  if (!targetBall) return null;
+  const targetInnNum = Math.max(1, Math.min(2, Number(targetBall.innings || 1)));
+  const replayBalls = sorted.filter((b) => Number(b.innings || 1) === targetInnNum);
+  if (!replayBalls.length) return null;
+
+  const sourceInn = targetInnNum === 1 ? snap.innings1 : snap.innings2;
+  if (!sourceInn) return null;
+  const op1 = sourceInn.bat?.[0]?.nm || sourceInn.sn || "Opener 1";
+  const op2 = sourceInn.bat?.[1]?.nm || sourceInn.nsn || "Opener 2";
+  const openBowl = replayBalls[0]?.bowlerName || sourceInn.bwl?.[0]?.nm || sourceInn.cbn || "Bowler 1";
+  const defDrs = match.format === "TEST" ? 3 : match.format === "ODI" ? 2 : 1;
+
+  const freshInn = decodeInnings({
+    n: targetInnNum,
+    bt: sourceInn.bt, blt: sourceInn.blt, bc: sourceInn.bc, blc: sourceInn.blc,
+    sn: op1, nsn: op2, cbn: openBowl,
+    drsb: defDrs, drsw: defDrs,
+    bat: [
+      { nm: op1, r: 0, b: 0, f4: 0, f6: 0, out: false, dt: "not out", a50: false, a100: false, a150: false },
+      { nm: op2, r: 0, b: 0, f4: 0, f6: 0, out: false, dt: "not out", a50: false, a100: false, a150: false }
+    ],
+    bwl: [{ nm: openBowl, lb: 0, m: 0, r: 0, w: 0, wd: 0, nb: 0, a3: false, a5: false, cwb: 0 }]
+  }, targetInnNum);
+
+  let workingSnap = {
+    ...snap,
+    activeInningsNumber: targetInnNum,
+    needNewBowler: false,
+    history: [],
+    innings1: targetInnNum === 1 ? freshInn : decodeInnings(snap.innings1, 1),
+    innings2: targetInnNum === 2 ? freshInn : (snap.innings2 ? decodeInnings(snap.innings2, 2) : null)
+  };
+
+  const updatedMap = new Map();
+  let lastStatus = "LIVE";
+  let lastTarget = targetInnNum === 2 ? (Number(snap.dlsTarget || 0) > 0 ? Number(snap.dlsTarget) : (snap.innings1.r || 0) + 1) : 0;
+  let lastResult = match.resultText || "";
+
+  for (let i = 0; i < replayBalls.length; i++) {
+    const b = replayBalls[i];
+    const curInn = activeInnings(workingSnap);
+    if (b.bowlerName && (workingSnap.needNewBowler || curInn.cbn !== b.bowlerName)) {
+      curInn.cbn = b.bowlerName;
+      ensureBowler(curInn, b.bowlerName);
+      workingSnap.needNewBowler = false;
+    }
+    if (b.batterName && b.batterName !== curInn.sn) {
+      if (b.batterName === curInn.nsn) {
+        [curInn.sn, curInn.nsn] = [curInn.nsn, curInn.sn];
+      } else {
+        curInn.sn = b.batterName;
+        ensureBatter(curInn, b.batterName);
+      }
+    }
+
+    const input = Number(b.sequence) === Number(editedSequence)
+      ? editedInput
+      : ballToDeliveryInput(b, replayBalls[i + 1]);
+
+    const workMatch = {
+      ...match,
+      status: "LIVE",
+      currentInnings: targetInnNum,
+      target: lastTarget,
+      snapshotJson: encodeSnapshot(workingSnap, false)
+    };
+    const res = computeDelivery(workMatch, workingSnap, input, commentaryLang);
+    updatedMap.set(Number(b.sequence), { ...res.ballObj, id: b.id, sequence: b.sequence });
+    workingSnap = decodeSnapshot(res.matchPatch.snapshotJson);
+    workingSnap.nextSequence = snap.nextSequence;
+    workingSnap.history = [];
+    lastStatus = res.matchPatch.status;
+    lastTarget = res.matchPatch.target;
+    lastResult = res.matchPatch.resultText;
+    if (lastStatus !== "LIVE") break;
+  }
+
+  let finalSnap;
+  if (targetInnNum === 1) {
+    const recomputed1 = { ...workingSnap.innings1, cmp: Boolean(snap.innings2) || lastStatus === "INNINGS_BREAK" };
+    const newTarget = snap.innings2 ? (Number(snap.dlsTarget || 0) > 0 ? Number(snap.dlsTarget) : recomputed1.r + 1) : lastTarget;
+    lastStatus = snap.innings2 ? match.status : (lastStatus === "INNINGS_BREAK" ? "INNINGS_BREAK" : "LIVE");
+    lastTarget = newTarget;
+    if (snap.innings2) {
+      lastResult = lastStatus === "COMPLETED"
+        ? match.resultText
+        : `${snap.innings2.bc} need ${Math.max(0, newTarget - snap.innings2.r)} runs`;
+    }
+    finalSnap = {
+      ...snap,
+      innings1: recomputed1,
+      activeInningsNumber: snap.activeInningsNumber,
+      needNewBowler: snap.activeInningsNumber === 1 ? workingSnap.needNewBowler : snap.needNewBowler,
+      history: []
+    };
+  } else {
+    finalSnap = {
+      ...snap,
+      innings2: workingSnap.innings2,
+      activeInningsNumber: 2,
+      needNewBowler: workingSnap.needNewBowler,
+      history: []
+    };
+  }
+
+  const i1 = finalSnap.innings1;
+  const i2 = finalSnap.innings2;
+  const matchPatch = {
+    status: lastStatus,
+    currentInnings: finalSnap.activeInningsNumber,
+    innings1Score: i1.r,
+    innings1Wickets: i1.w,
+    innings1Balls: i1.lb,
+    innings1Team: i1.bt.slice(0, 60),
+    innings2Score: i2 ? i2.r : 0,
+    innings2Wickets: i2 ? i2.w : 0,
+    innings2Balls: i2 ? i2.lb : 0,
+    innings2Team: (i2 ? i2.bt : i1.blt).slice(0, 60),
+    target: lastTarget,
+    resultText: String(lastResult || "").slice(0, 200),
+    snapshotJson: encodeSnapshot(finalSnap, false)
+  };
+  const updatedBalls = sorted.map((b) => updatedMap.get(Number(b.sequence)) || b);
+  return { matchPatch, finalSnap, updatedBalls };
 }

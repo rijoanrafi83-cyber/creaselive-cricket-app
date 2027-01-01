@@ -78,7 +78,10 @@ object CricketEngine {
         teamBSquad: List<String> = emptyList(),
         pitchCondition: String = "Balanced Night Track",
         umpires: String = "",
-        isSuperOver: Boolean = false
+        isSuperOver: Boolean = false,
+        seriesName: String = "",
+        teamAColorHex: String = "",
+        teamBColorHex: String = ""
     ): MatchSnapshot {
         val safeTeamA = teamA.trim()
         val safeTeamB = teamB.trim()
@@ -116,7 +119,10 @@ object CricketEngine {
             teamBSquad = teamBSquad,
             pitchCondition = pitchCondition.ifBlank { "Balanced Night Track" },
             umpires = umpires.trim(),
-            isSuperOver = isSuperOver
+            isSuperOver = isSuperOver,
+            seriesName = seriesName.trim().take(60),
+            teamAColorHex = DlsAndSeries.sanitizeHex(teamAColorHex),
+            teamBColorHex = DlsAndSeries.sanitizeHex(teamBColorHex)
         )
     }
 
@@ -194,7 +200,7 @@ object CricketEngine {
         val snapshot = match.snapshot
         val undoFrame = MatchSnapshotCodec.encode(snapshot, includeUndoHistory = false)
         val format = match.formatEnum
-        val totalOvers = match.totalOvers.toInt()
+        val totalOvers = match.effectiveTotalOvers
         val isWhiteBall = format != MatchFormat.TEST
         val inn = snapshot.activeInnings
 
@@ -868,16 +874,18 @@ object CricketEngine {
     }
 
     fun requiredRunRate(match: CricketMatch, inn: InningsState): Double? {
-        if (match.currentInnings.toInt() != 2 || match.target <= 0 || match.totalOvers <= 0) return null
+        val totOv = match.effectiveTotalOvers
+        if (match.currentInnings.toInt() != 2 || match.target <= 0 || totOv <= 0) return null
         val runsNeeded = (match.target.toInt() - inn.runs).coerceAtLeast(0)
-        val ballsLeft = (match.totalOvers.toInt() * 6 - inn.legalBalls).coerceAtLeast(0)
+        val ballsLeft = (totOv * 6 - inn.legalBalls).coerceAtLeast(0)
         if (ballsLeft <= 0) return null
         return (runsNeeded.toDouble() * 6.0) / ballsLeft.toDouble()
     }
 
     fun projectedScore(match: CricketMatch, inn: InningsState): Int? {
-        if (match.totalOvers <= 0 || inn.legalBalls == 0) return null
-        val totalBalls = match.totalOvers.toInt() * 6
+        val totOv = match.effectiveTotalOvers
+        if (totOv <= 0 || inn.legalBalls == 0) return null
+        val totalBalls = totOv * 6
         return ((inn.runs.toDouble() / inn.legalBalls.toDouble()) * totalBalls.toDouble()).roundToInt()
     }
 
@@ -892,10 +900,11 @@ object CricketEngine {
         }
         val wicketsInHand = (10 - inn.wickets).coerceAtLeast(0)
         val crr = inn.currentRunRate
-        return if (match.currentInnings.toInt() == 2 && match.target > 0 && match.totalOvers > 0) {
+        val totOv = match.effectiveTotalOvers
+        return if (match.currentInnings.toInt() == 2 && match.target > 0 && totOv > 0) {
             val need = (match.target.toInt() - inn.runs).coerceAtLeast(0)
             if (need <= 0) return 1f
-            val ballsLeft = (match.totalOvers.toInt() * 6 - inn.legalBalls).coerceAtLeast(0)
+            val ballsLeft = (totOv * 6 - inn.legalBalls).coerceAtLeast(0)
             if (ballsLeft <= 0 || wicketsInHand <= 0) return 0f
             val rrr = (need * 6.0) / ballsLeft.toDouble()
             val rateMargin = (crr - rrr).coerceIn(-12.0, 12.0)
@@ -918,8 +927,9 @@ object CricketEngine {
      * Projected final scores matrix for 1st innings planning.
      */
     fun projectedScoreMatrix(match: CricketMatch, inn: InningsState): List<Pair<String, Int>> {
-        if (match.totalOvers <= 0) return emptyList()
-        val totalBalls = match.totalOvers.toInt() * 6
+        val totOv = match.effectiveTotalOvers
+        if (totOv <= 0) return emptyList()
+        val totalBalls = totOv * 6
         val ballsLeft = (totalBalls - inn.legalBalls).coerceAtLeast(0)
         val oversLeft = ballsLeft / 6.0
         val currentProj = projectedScore(match, inn) ?: inn.runs

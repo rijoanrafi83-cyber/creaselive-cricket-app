@@ -305,6 +305,227 @@ export async function undoDelivery(db, uid, isGuest, matchId, restoredPatch, del
   return null;
 }
 
+export async function replaceMatchAndBalls(db, uid, isGuest, matchId, matchPatch, updatedBalls) {
+  const safeBalls = (updatedBalls || []).map((b) => ({
+    id: String(b.id || `b_${String(b.sequence || 1).padStart(6, "0")}`),
+    userId: uid,
+    sequence: clampInt(b.sequence, 50000),
+    innings: Math.max(1, Math.min(4, clampInt(b.innings || 1, 4))),
+    overNumber: clampInt(b.overNumber, 500),
+    ballInOver: clampInt(b.ballInOver, 6),
+    displayLabel: String(b.displayLabel || "0").slice(0, 16) || "0",
+    batterName: String(b.batterName || "").slice(0, 80),
+    bowlerName: String(b.bowlerName || "").slice(0, 80),
+    runsBat: clampInt(b.runsBat, 12),
+    extraRuns: clampInt(b.extraRuns, 12),
+    extraType: ["NONE", "WIDE", "NO_BALL", "BYE", "LEG_BYE", "PENALTY"].includes(b.extraType) ? b.extraType : "NONE",
+    wicket: Boolean(b.wicket),
+    wicketType: String(b.wicketType || "").slice(0, 40),
+    dismissedBatter: String(b.dismissedBatter || "").slice(0, 80),
+    milestoneTag: String(b.milestoneTag || "").slice(0, 60),
+    commentary: String(b.commentary || "").slice(0, 500),
+    teamScoreAfter: clampInt(b.teamScoreAfter, 5000),
+    teamWicketsAfter: clampInt(b.teamWicketsAfter, 10)
+  }));
+  if (isGuest) {
+    const matches = loadGuestMatches().map((m) =>
+      m.id === matchId ? { ...m, ...matchPatch, updatedAtMs: Date.now() } : m
+    );
+    saveGuestMatches(matches);
+    const map = loadAllGuestBallsMap();
+    map[matchId] = [...safeBalls]
+      .sort((a, b) => b.sequence - a.sequence)
+      .map((b) => ({ ...b, createdAtMs: Date.now() }));
+    saveGuestBallsMap(map);
+    return { matches, balls: map[matchId] };
+  }
+  const existingSnap = await getDocs(collection(db, "users", uid, "matches", matchId, "balls"));
+  const bySeq = new Set(safeBalls.map((b) => b.sequence));
+  const toDelete = existingSnap.docs.filter((d) => bySeq.has(Number(d.data().sequence || 0)));
+  for (let i = 0; i < toDelete.length; i += 400) {
+    const delBatch = writeBatch(db);
+    toDelete.slice(i, i + 400).forEach((d) => delBatch.delete(d.ref));
+    await delBatch.commit();
+  }
+  for (let i = 0; i < safeBalls.length; i += 400) {
+    const setBatch = writeBatch(db);
+    safeBalls.slice(i, i + 400).forEach((b) => {
+      const bid = `b_${String(b.sequence).padStart(6, "0")}`;
+      setBatch.set(doc(db, "users", uid, "matches", matchId, "balls", bid), {
+        ...b,
+        createdAt: serverTimestamp()
+      });
+    });
+    await setBatch.commit();
+  }
+  await updateDoc(doc(db, "users", uid, "matches", matchId), {
+    ...matchPatch,
+    updatedAt: serverTimestamp()
+  });
+  return null;
+}
+
+export async function exportBackupBundle(db, uid, isGuest, matches, profile) {
+  const entries = [];
+  const guestBallsMap = isGuest ? loadAllGuestBallsMap() : null;
+  for (const m of matches || []) {
+    let balls = [];
+    if (isGuest) {
+      balls = Array.isArray(guestBallsMap?.[m.id]) ? guestBallsMap[m.id] : [];
+    } else {
+      try {
+        const snap = await getDocs(collection(db, "users", uid, "matches", m.id, "balls"));
+        balls = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      } catch (_) {
+        balls = [];
+      }
+    }
+    balls.sort((a, b) => Number(a.sequence || 0) - Number(b.sequence || 0));
+    const { createdAt, updatedAt, ...cleanMatch } = m;
+    const cleanBalls = balls.map(({ createdAt: _bc, ...cb }) => cb);
+    entries.push({ match: cleanMatch, balls: cleanBalls });
+  }
+  const cleanProf = profile ? (() => {
+    const { createdAt, updatedAt, userId, ...rest } = profile;
+    return rest;
+  })() : null;
+  return {
+    version: 1,
+    app: "CreaseLive",
+    exportedAt: new Date().toISOString(),
+    profile: cleanProf,
+    matches: entries
+  };
+}
+
+export async function importBackupBundle(db, uid, isGuest, rawJson) {
+  const parsed = JSON.parse(String(rawJson || "{}"));
+  if (!parsed || !Array.isArray(parsed.matches) || (parsed.app && String(parsed.app).toLowerCase() !== "creaselive")) {
+    throw new Error("Not a valid CreaseLive backup file.");
+  }
+  const entries = parsed.matches;
+  let importedCount = 0;
+
+  if (isGuest) {
+    const curMatches = loadGuestMatches();
+    const curBalls = loadAllGuestBallsMap();
+    const byId = new Map(curMatches.map((m) => [m.id, m]));
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      const mo = entry?.match || entry;
+      if (!mo || typeof mo !== "object") continue;
+      const decoded = decodeSnapshot(mo.snapshotJson);
+      if (!decoded) continue;
+      const safeId = String(mo.id || `bk_${Date.now()}_${i}`).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || `bk_${i}`;
+      byId.set(safeId, {
+        ...mo,
+        id: safeId,
+        userId: uid,
+        snapshotJson: encodeSnapshot(decoded),
+        updatedAtMs: Date.now()
+      });
+      if (Array.isArray(entry.balls)) {
+        curBalls[safeId] = entry.balls
+          .map((b, idx) => ({
+            ...b,
+            id: String(b.id || `b_${String(b.sequence || idx + 1).padStart(6, "0")}`),
+            userId: uid,
+            createdAtMs: Date.now()
+          }))
+          .sort((a, b) => Number(b.sequence || 0) - Number(a.sequence || 0));
+      }
+      importedCount += 1;
+    }
+    const mergedMatches = [...byId.values()].sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+    saveGuestMatches(mergedMatches);
+    saveGuestBallsMap(curBalls);
+    if (parsed.profile && typeof parsed.profile === "object") {
+      saveGuestProfile(sanitizeProfilePayload(uid, parsed.profile));
+    }
+    return { importedCount, matches: mergedMatches };
+  }
+
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    const mo = entry?.match || entry;
+    if (!mo || typeof mo !== "object") continue;
+    const matchId = String(mo.id || `bk_${Date.now()}_${i}`).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
+    if (!matchId) continue;
+    const mRef = doc(db, "users", uid, "matches", matchId);
+    const existing = await getDoc(mRef);
+    if (existing.exists()) continue;
+    const decoded = decodeSnapshot(mo.snapshotJson);
+    if (!decoded) continue;
+    const wasCompleted = mo.status === "COMPLETED";
+    const safeTeamA = String(mo.teamA || "Team A").trim().slice(0, 60) || "Team A";
+    const safeTeamB = String(mo.teamB || "Team B").trim().slice(0, 60) || "Team B";
+    await setDoc(mRef, {
+      userId: uid,
+      title: String(mo.title || `${safeTeamA} vs ${safeTeamB}`).trim().slice(0, 120) || "Match",
+      format: ["T20I", "ODI", "TEST", "CUSTOM"].includes(mo.format) ? mo.format : "T20I",
+      venue: String(mo.venue || "Cricket Ground").trim().slice(0, 120) || "Cricket Ground",
+      teamA: safeTeamA,
+      teamACode: String(mo.teamACode || "TMA").trim().slice(0, 6) || "TMA",
+      teamB: safeTeamB,
+      teamBCode: String(mo.teamBCode || "TMB").trim().slice(0, 6) || "TMB",
+      totalOvers: clampInt(mo.totalOvers, 200),
+      maxOversPerBowler: clampInt(mo.maxOversPerBowler, 100),
+      tossWinner: String(mo.tossWinner || safeTeamA).trim().slice(0, 60) || safeTeamA,
+      tossDecision: mo.tossDecision === "BOWL" ? "BOWL" : "BAT",
+      status: wasCompleted ? "INNINGS_BREAK" : (mo.status === "INNINGS_BREAK" ? "INNINGS_BREAK" : "LIVE"),
+      currentInnings: Math.max(1, Math.min(4, clampInt(mo.currentInnings || 1, 4))),
+      innings1Score: clampInt(mo.innings1Score, 5000),
+      innings1Wickets: clampInt(mo.innings1Wickets, 10),
+      innings1Balls: clampInt(mo.innings1Balls, 6000),
+      innings1Team: String(mo.innings1Team || "").slice(0, 60),
+      innings2Score: clampInt(mo.innings2Score, 5000),
+      innings2Wickets: clampInt(mo.innings2Wickets, 10),
+      innings2Balls: clampInt(mo.innings2Balls, 6000),
+      innings2Team: String(mo.innings2Team || "").slice(0, 60),
+      target: clampInt(mo.target, 5000),
+      resultText: String(mo.resultText || "").slice(0, 200),
+      streamUrl: String(mo.streamUrl || "").slice(0, 500),
+      snapshotJson: encodeSnapshot(decoded),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    const bList = Array.isArray(entry.balls) ? entry.balls : [];
+    for (let j = 0; j < bList.length; j += 400) {
+      const batch = writeBatch(db);
+      bList.slice(j, j + 400).forEach((b) => {
+        const bid = `b_${String(clampInt(b.sequence || 1, 50000)).padStart(6, "0")}`;
+        batch.set(doc(db, "users", uid, "matches", matchId, "balls", bid), {
+          userId: uid,
+          sequence: clampInt(b.sequence, 50000),
+          innings: Math.max(1, Math.min(4, clampInt(b.innings || 1, 4))),
+          overNumber: clampInt(b.overNumber, 500),
+          ballInOver: clampInt(b.ballInOver, 6),
+          displayLabel: String(b.displayLabel || "0").slice(0, 16) || "0",
+          batterName: String(b.batterName || "").slice(0, 80),
+          bowlerName: String(b.bowlerName || "").slice(0, 80),
+          runsBat: clampInt(b.runsBat, 12),
+          extraRuns: clampInt(b.extraRuns, 12),
+          extraType: ["NONE", "WIDE", "NO_BALL", "BYE", "LEG_BYE", "PENALTY"].includes(b.extraType) ? b.extraType : "NONE",
+          wicket: Boolean(b.wicket),
+          wicketType: String(b.wicketType || "").slice(0, 40),
+          dismissedBatter: String(b.dismissedBatter || "").slice(0, 80),
+          milestoneTag: String(b.milestoneTag || "").slice(0, 60),
+          commentary: String(b.commentary || "").slice(0, 500),
+          teamScoreAfter: clampInt(b.teamScoreAfter, 5000),
+          teamWicketsAfter: clampInt(b.teamWicketsAfter, 10),
+          createdAt: serverTimestamp()
+        });
+      });
+      await batch.commit();
+    }
+    if (wasCompleted) {
+      await updateDoc(mRef, { status: "COMPLETED", updatedAt: serverTimestamp() });
+    }
+    importedCount += 1;
+  }
+  return { importedCount, matches: null };
+}
+
 export async function updateMatchFields(db, uid, isGuest, matchId, fields) {
   if (isGuest) {
     const matches = loadGuestMatches().map((m) =>

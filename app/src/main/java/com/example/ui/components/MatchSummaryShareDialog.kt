@@ -243,6 +243,26 @@ fun MatchSummaryShareDialog(
                         Text(shareBtnLabel, style = MaterialTheme.typography.labelMedium)
                     }
                 }
+
+                OutlinedButton(
+                    onClick = {
+                        if (isWorking) return@OutlinedButton
+                        isWorking = true
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                com.example.util.MatchScorecardPdfGenerator.shareScorecardPdf(context, match)
+                            }
+                            isWorking = false
+                            if (!ok) {
+                                Toast.makeText(context, "Could not export scorecard PDF", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    enabled = !isWorking,
+                    modifier = Modifier.fillMaxWidth().testTag("export_scorecard_pdf_button")
+                ) {
+                    Text("Export Full Scorecard (PDF)", style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
     }

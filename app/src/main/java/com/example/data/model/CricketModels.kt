@@ -246,6 +246,22 @@ data class CricketMatch(
     val formatEnum: MatchFormat get() = MatchFormat.safeValueOf(format)
     val statusEnum: MatchStatus get() = MatchStatus.safeValueOf(status)
     val snapshot: MatchSnapshot get() = MatchSnapshotCodec.decode(snapshotJson)
+    val effectiveTotalOvers: Int
+        get() {
+            val dls = snapshot.dlsRevisedOvers
+            return if (dls > 0) dls else totalOvers.toInt()
+        }
+
+    fun teamColorHexFor(teamNameOrCode: String): String {
+        val q = teamNameOrCode.trim().lowercase()
+        if (q.isEmpty()) return ""
+        val snap = snapshot
+        return when {
+            q == teamA.trim().lowercase() || q == teamACode.trim().lowercase() -> snap.teamAColorHex
+            q == teamB.trim().lowercase() || q == teamBCode.trim().lowercase() -> snap.teamBColorHex
+            else -> ""
+        }
+    }
 }
 
 @Keep
@@ -441,6 +457,25 @@ data class InningsState(
         get() = bowlers.firstOrNull { it.name == currentBowlerName } ?: BowlerStat(currentBowlerName)
 }
 
+data class TeamColorOption(
+    val name: String,
+    val hex: String
+) {
+    companion object {
+        val PALETTE = listOf(
+            TeamColorOption("Emerald", "#10B981"),
+            TeamColorOption("Royal Blue", "#2563EB"),
+            TeamColorOption("Gold", "#D97706"),
+            TeamColorOption("Navy", "#1E40AF"),
+            TeamColorOption("Deep Green", "#15803D"),
+            TeamColorOption("Crimson", "#DC2626"),
+            TeamColorOption("Cyan", "#0891B2"),
+            TeamColorOption("Slate", "#475569"),
+            TeamColorOption("Purple", "#7C3AED")
+        )
+    }
+}
+
 data class MatchSnapshot(
     val innings1: InningsState,
     val innings2: InningsState? = null,
@@ -453,6 +488,11 @@ data class MatchSnapshot(
     val umpires: String = "",
     val previousSnapshotsJson: List<String> = emptyList(),
     val isSuperOver: Boolean = false,
+    val seriesName: String = "",
+    val teamAColorHex: String = "",
+    val teamBColorHex: String = "",
+    val dlsAppliedTarget: Int = 0,
+    val dlsRevisedOvers: Int = 0,
     val decodeFailed: Boolean = false
 ) {
     val activeInnings: InningsState
@@ -569,6 +609,11 @@ object MatchSnapshotCodec {
         root.put("superOver", snapshot.isSuperOver)
         root.put("pitch", snapshot.pitchCondition)
         root.put("umpires", snapshot.umpires)
+        if (snapshot.seriesName.isNotBlank()) root.put("series", snapshot.seriesName)
+        if (snapshot.teamAColorHex.isNotBlank()) root.put("colorA", snapshot.teamAColorHex)
+        if (snapshot.teamBColorHex.isNotBlank()) root.put("colorB", snapshot.teamBColorHex)
+        if (snapshot.dlsAppliedTarget > 0) root.put("dlsTarget", snapshot.dlsAppliedTarget)
+        if (snapshot.dlsRevisedOvers > 0) root.put("dlsOvers", snapshot.dlsRevisedOvers)
         root.put("sqA", JSONArray(snapshot.teamASquad))
         root.put("sqB", JSONArray(snapshot.teamBSquad))
         root.put("innings1", encodeInnings(snapshot.innings1))
@@ -638,6 +683,11 @@ object MatchSnapshotCodec {
                 umpires = root.optString("umpires", ""),
                 previousSnapshotsJson = history,
                 isSuperOver = root.optBoolean("superOver", false),
+                seriesName = root.optString("series", ""),
+                teamAColorHex = root.optString("colorA", ""),
+                teamBColorHex = root.optString("colorB", ""),
+                dlsAppliedTarget = root.optInt("dlsTarget", 0),
+                dlsRevisedOvers = root.optInt("dlsOvers", 0),
                 decodeFailed = false
             )
         } catch (e: Exception) {
