@@ -2263,7 +2263,8 @@ function renderProfileTab() {
     el("div", { className: "form-subdivider" }),
     el("div", { className: "stack-0" }, [
       el("strong", { className: "small", text: tr.installTitle }),
-      el("p", { className: "tiny muted", style: { margin: 0 }, text: tr.installBody })
+      el("p", { className: "tiny muted", style: { margin: 0 }, text: tr.installBody }),
+      el("span", { className: "tiny muted mono", style: { marginTop: "6px", opacity: "0.7" }, text: "CreaseLive Web v26" })
     ])
   ]));
 
