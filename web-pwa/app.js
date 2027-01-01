@@ -17,7 +17,7 @@ import {
   effectiveTotalOvers, teamColorFor, replayMatchAfterBallEdit
 } from "./engine.js";
 import {
-  el, svgIcon, brandEmblem, googleIcon, livePulseBadge, ballPill, currentOverStrip, winProbabilityBar,
+  el, svgIcon, googleIcon, livePulseBadge, ballPill, currentOverStrip, winProbabilityBar,
   wagonWheelChart, partnershipBarsChart, manhattanBarChart, wormLineChart,
   shareCareerCard
 } from "./charts.js";
@@ -909,7 +909,11 @@ function renderAuthScreen() {
       langRow,
       el("div", { className: "auth-hero" }, [
         el("div", { className: "auth-logo-tile" }, [
-          brandEmblem(62)
+          el("img", {
+            src: "./images/img_six_emblem.jpg",
+            alt: "CreaseLive cricket bat hitting a six",
+            className: "auth-logo-img"
+          })
         ]),
         el("h1", { className: "auth-title", text: "CREASELIVE" }),
         el("p", { className: "auth-sub", text: tr.tagline })

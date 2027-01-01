@@ -72,15 +72,16 @@ export function svgIcon(name, size = 18, opts = {}) {
 
   const duotoneOpacity = active ? "0.14" : "0";
   const shapes = {
-    // Cricket bat + stitched leather ball (for MCC Rules & cricket identity)
+    // Cricket wickets (3 stumps + 2 bails + crease) & leather ball — clean MCC Rules icon
     cricket: [
-      ["path", { d: "M15.4 3.6a2 2 0 0 1 2.83 0l2.17 2.17a2 2 0 0 1 0 2.83l-7.95 7.95a2 2 0 0 1-2.83 0L7.45 14.38a2 2 0 0 1 0-2.83Z", fill: "currentColor", "fill-opacity": duotoneOpacity }],
-      ["path", { d: "M15.4 3.6a2 2 0 0 1 2.83 0l2.17 2.17a2 2 0 0 1 0 2.83l-7.95 7.95a2 2 0 0 1-2.83 0L7.45 14.38a2 2 0 0 1 0-2.83Z" }],
-      ["path", { d: "M8.5 15.5 4.2 19.8" }],
-      ["path", { d: "M3.2 18.8l2 2" }],
-      ["circle", { cx: "17.5", cy: "17.5", r: "3.1", fill: "currentColor", "fill-opacity": "0.28" }],
-      ["circle", { cx: "17.5", cy: "17.5", r: "3.1" }],
-      ["path", { d: "M15.4 15.4c1.2 1.1 2.9 2.8 4.1 4.1", "stroke-width": "1.2", "stroke-dasharray": "1.2 1.4" }]
+      ["path", { d: "M5.4 7.6v12", "stroke-width": "1.9" }],
+      ["path", { d: "M9.6 7.6v12", "stroke-width": "1.9" }],
+      ["path", { d: "M13.8 7.6v12", "stroke-width": "1.9" }],
+      ["path", { d: "M4.8 4.9h4", "stroke-width": "2" }],
+      ["path", { d: "M10.4 4.9h4", "stroke-width": "2" }],
+      ["path", { d: "M3.2 19.7h12.8", "stroke-width": "1.75", "stroke-opacity": "0.82" }],
+      ["circle", { cx: "19", cy: "17", r: "2.75", fill: "currentColor", "fill-opacity": "0.22" }],
+      ["circle", { cx: "19", cy: "17", r: "2.75", "stroke-width": "1.75" }]
     ],
     // Matches — Material Home (Filled when active, Outlined when inactive)
     matches: active
@@ -710,98 +711,6 @@ export function wormLineChart(inn1, inn2) {
   });
 
   return wrap;
-}
-
-export function brandEmblem(size = 56) {
-  const uid = "clEmb";
-  const svg = createSvgEl("svg", {
-    viewBox: "0 0 80 80",
-    width: size,
-    height: size,
-    "aria-hidden": "true",
-    "shape-rendering": "geometricPrecision"
-  });
-  const defs = createSvgEl("defs");
-
-  const batGrad = createSvgEl("linearGradient", { id: `${uid}Bat`, x1: "0%", y1: "0%", x2: "100%", y2: "100%" });
-  batGrad.appendChild(createSvgEl("stop", { offset: "0%", "stop-color": "#A7F3D0" }));
-  batGrad.appendChild(createSvgEl("stop", { offset: "48%", "stop-color": "#10B981" }));
-  batGrad.appendChild(createSvgEl("stop", { offset: "100%", "stop-color": "#047857" }));
-  defs.appendChild(batGrad);
-
-  const handleGrad = createSvgEl("linearGradient", { id: `${uid}Hdl`, x1: "0%", y1: "0%", x2: "100%", y2: "100%" });
-  handleGrad.appendChild(createSvgEl("stop", { offset: "0%", "stop-color": "#FDE68A" }));
-  handleGrad.appendChild(createSvgEl("stop", { offset: "100%", "stop-color": "#D97706" }));
-  defs.appendChild(handleGrad);
-
-  const ballGrad = createSvgEl("radialGradient", { id: `${uid}Ball`, cx: "36%", cy: "32%", r: "68%" });
-  ballGrad.appendChild(createSvgEl("stop", { offset: "0%", "stop-color": "#FF6B6B" }));
-  ballGrad.appendChild(createSvgEl("stop", { offset: "52%", "stop-color": "#DC2626" }));
-  ballGrad.appendChild(createSvgEl("stop", { offset: "100%", "stop-color": "#7F1D1D" }));
-  defs.appendChild(ballGrad);
-  svg.appendChild(defs);
-
-  // Subtle field ring backdrop
-  svg.appendChild(createSvgEl("circle", {
-    cx: "40", cy: "40", r: "34",
-    fill: "rgba(16,185,129,0.08)",
-    stroke: "rgba(110,231,183,0.22)",
-    "stroke-width": "1.5"
-  }));
-
-  // Sculpted angled cricket bat
-  const batGroup = createSvgEl("g", { transform: "rotate(-45 40 40)" });
-  // Blade shadow edge
-  batGroup.appendChild(createSvgEl("rect", {
-    x: "31", y: "10", width: "18", height: "39", rx: "5.5",
-    fill: `url(#${uid}Bat)`
-  }));
-  // Center ridge highlight
-  batGroup.appendChild(createSvgEl("rect", {
-    x: "38.2", y: "13", width: "3.6", height: "33", rx: "1.8",
-    fill: "rgba(255,255,255,0.34)"
-  }));
-  // Tapered shoulder collar
-  batGroup.appendChild(createSvgEl("rect", {
-    x: "36.2", y: "48", width: "7.6", height: "6", rx: "2",
-    fill: "#065F46"
-  }));
-  // Gold grip handle
-  batGroup.appendChild(createSvgEl("rect", {
-    x: "37", y: "53", width: "6", height: "16.5", rx: "3",
-    fill: `url(#${uid}Hdl)`
-  }));
-  // Grip wrap lines
-  [57.5, 61.5, 65.5].forEach((gy) => {
-    batGroup.appendChild(createSvgEl("line", {
-      x1: "37.4", y1: String(gy), x2: "42.6", y2: String(gy),
-      stroke: "rgba(120,53,15,0.55)", "stroke-width": "1.1"
-    }));
-  });
-  svg.appendChild(batGroup);
-
-  // Subtle drop ring behind ball for crisp separation
-  svg.appendChild(createSvgEl("circle", { cx: "53.5", cy: "52.5", r: "13.2", fill: "#0C1821" }));
-  // Glossy crimson leather ball
-  svg.appendChild(createSvgEl("circle", { cx: "53.5", cy: "52.5", r: "11.2", fill: `url(#${uid}Ball)` }));
-  // Stitched white seam
-  svg.appendChild(createSvgEl("path", {
-    d: "M46.4 45.4 Q53.5 52.5 60.6 59.6",
-    fill: "none", stroke: "rgba(255,255,255,0.92)",
-    "stroke-width": "1.45", "stroke-dasharray": "2.2 2", "stroke-linecap": "round"
-  }));
-  svg.appendChild(createSvgEl("path", {
-    d: "M48.2 43.6 Q55.3 50.7 62.4 57.8",
-    fill: "none", stroke: "rgba(255,255,255,0.58)",
-    "stroke-width": "1.05", "stroke-dasharray": "2 2.2", "stroke-linecap": "round"
-  }));
-  // Specular highlight glint
-  svg.appendChild(createSvgEl("ellipse", {
-    cx: "49.5", cy: "47.6", rx: "2.8", ry: "1.6",
-    transform: "rotate(-32 49.5 47.6)",
-    fill: "rgba(255,255,255,0.5)"
-  }));
-  return svg;
 }
 
 export const POSTER_THEMES = [

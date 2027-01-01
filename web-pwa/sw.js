@@ -1,4 +1,4 @@
-const CACHE_NAME = "creaslive-pwa-v18";
+const CACHE_NAME = "creaslive-pwa-v20";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -18,6 +18,7 @@ const SHELL_ASSETS = [
   "./images/img_match_pitch.jpg",
   "./images/img_stadium_stream.jpg",
   "./images/img_profile_banner.jpg",
+  "./images/img_six_emblem.jpg",
   "./fonts/barlow_condensed.ttf",
   "./fonts/plus_jakarta_sans.ttf",
   "./fonts/jetbrains_mono.ttf"

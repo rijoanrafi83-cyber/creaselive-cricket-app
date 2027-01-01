@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -291,20 +293,29 @@ fun AuthScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth()
             ) {
+                val emblemPreviewPainter = if (LocalInspectionMode.current) {
+                    painterResource(R.drawable.img_six_emblem)
+                } else null
                 Surface(
-                    color = Color(0xFF0E171E),
-                    shape = RoundedCornerShape(22.dp),
+                    color = Color(0xFF0C1720),
+                    shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
                     tonalElevation = 8.dp,
-                    modifier = Modifier.size(80.dp)
+                    modifier = Modifier.size(88.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.SportsCricket,
-                            contentDescription = "CreaseLive logo",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(42.dp)
-                        )
-                    }
+                    AsyncImage(
+                        model = R.drawable.img_six_emblem,
+                        contentDescription = "CreaseLive cricket batter hitting a six",
+                        placeholder = emblemPreviewPainter,
+                        error = emblemPreviewPainter,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = 1.12f
+                                scaleY = 1.12f
+                            }
+                    )
                 }
                 Spacer(Modifier.height(14.dp))
                 Text(
