@@ -344,13 +344,13 @@ class CricketViewModel(
             emitToast("Please enter a tournament name.")
             return
         }
-        if (validTeams.size < 2) {
-            emitToast("Please add at least 2 teams.")
-            return
-        }
         viewModelScope.launch {
             _isBusy.value = true
-            val fixtures = TournamentCodec.generateRoundRobinFixtures(validTeams, doubleRoundRobin)
+            val fixtures = if (validTeams.size >= 2) {
+                TournamentCodec.generateRoundRobinFixtures(validTeams, doubleRoundRobin)
+            } else {
+                emptyList()
+            }
             val tournament = CricketTournament(
                 userId = currentUserId,
                 name = cleanName,
@@ -367,7 +367,12 @@ class CricketViewModel(
             val res = repository.saveTournament(tournament)
             _isBusy.value = false
             res.onSuccess {
-                emitToast("Tournament \"$cleanName\" created with ${fixtures.size} fixtures!")
+                val msg = if (fixtures.isNotEmpty()) {
+                    "Tournament \"$cleanName\" created with ${fixtures.size} fixtures!"
+                } else {
+                    "Tournament \"$cleanName\" created — add teams & matches anytime."
+                }
+                emitToast(msg)
             }.onFailure { e ->
                 emitToast(e.localizedMessage ?: "Failed to create tournament.")
             }

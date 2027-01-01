@@ -17,7 +17,7 @@ import {
   effectiveTotalOvers, teamColorFor, replayMatchAfterBallEdit
 } from "./engine.js";
 import {
-  el, svgIcon, googleIcon, livePulseBadge, ballPill, currentOverStrip, winProbabilityBar,
+  el, svgIcon, brandEmblem, googleIcon, livePulseBadge, ballPill, currentOverStrip, winProbabilityBar,
   wagonWheelChart, partnershipBarsChart, manhattanBarChart, wormLineChart,
   shareCareerCard
 } from "./charts.js";
@@ -392,7 +392,11 @@ async function handleCreateTournament(form) {
   try {
     const localList = await saveTournamentRecord(db, uid, state.isGuest, tn);
     if (localList) state.tournaments = localList;
-    showToast(`Tournament "${tn.name}" created with ${fixtures.length} fixtures!`);
+    showToast(
+      fixtures.length > 0
+        ? `Tournament "${tn.name}" created with ${fixtures.length} fixtures!`
+        : `Tournament "${tn.name}" created — add teams & matches anytime.`
+    );
   } catch (err) {
     showToast(err.message || "Could not create tournament");
   }
@@ -905,7 +909,7 @@ function renderAuthScreen() {
       langRow,
       el("div", { className: "auth-hero" }, [
         el("div", { className: "auth-logo-tile" }, [
-          svgIcon("cricket", 40)
+          brandEmblem(62)
         ]),
         el("h1", { className: "auth-title", text: "CREASELIVE" }),
         el("p", { className: "auth-sub", text: tr.tagline })
@@ -2302,8 +2306,8 @@ function render() {
       className: state.tab === key ? "nav-item active" : "nav-item",
       onClick: () => { state.tab = key; render(); window.scrollTo({ top: 0, behavior: "instant" }); }
     }, [
-      el("span", { className: "nav-pill" }, [svgIcon(icon, 21, { active: state.tab === key })]),
-      el("span", { text: lbl })
+      el("span", { className: "nav-pill" }, [svgIcon(icon, 22, { active: state.tab === key })]),
+      el("span", { className: "nav-label", text: lbl })
     ]))
   );
 

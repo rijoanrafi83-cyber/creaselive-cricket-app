@@ -107,6 +107,34 @@ export function generateRoundRobinFixtures(teams, doubleRoundRobin = false) {
   return out;
 }
 
+export function mergeRoundRobinFixtures(existingFixtures, teams, doubleRoundRobin = false) {
+  if (!Array.isArray(teams) || teams.length < 2) return existingFixtures || [];
+  const merged = [...(existingFixtures || [])];
+  const existingKeys = new Set();
+  for (const fx of merged) {
+    existingKeys.add(`${fx.teamAId}|${fx.teamBId}`);
+  }
+  const generated = generateRoundRobinFixtures(teams, doubleRoundRobin);
+  let nextNum = merged.reduce((max, f) => Math.max(max, Number(f.matchNumber || 0)), 0) + 1;
+  for (const g of generated) {
+    const key = `${g.teamAId}|${g.teamBId}`;
+    const rev = `${g.teamBId}|${g.teamAId}`;
+    const exists = doubleRoundRobin
+      ? existingKeys.has(key)
+      : (existingKeys.has(key) || existingKeys.has(rev));
+    if (!exists) {
+      merged.push({
+        ...g,
+        id: `fx_${nextNum}_${String(g.teamAId).slice(0, 4)}_${String(g.teamBId).slice(0, 4)}`,
+        matchNumber: nextNum
+      });
+      existingKeys.add(key);
+      nextNum++;
+    }
+  }
+  return merged;
+}
+
 export function computeTournamentStandings(tournament, allMatches) {
   const linkedIds = new Set((tournament.fixtures || []).map((f) => f.matchId).filter(Boolean));
   const key = String(tournament.name || "").trim().toLowerCase();

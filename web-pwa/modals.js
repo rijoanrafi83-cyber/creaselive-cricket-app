@@ -8,9 +8,9 @@ import {
   TEAM_COLOR_PALETTE, computeDls, cricketOversToDecimal, availableSeriesNames, computeSeriesStandings
 } from "./engine.js";
 import {
-  el, svgIcon, livePulseBadge, winProbabilityBar, renderMatchSummaryPoster, renderFullScorecardPoster, shareTextOrCopy
+  el, svgIcon, livePulseBadge, winProbabilityBar, renderMatchSummaryPoster, renderFullScorecardPoster, shareTextOrCopy, POSTER_THEMES
 } from "./charts.js";
-import { computeTournamentStandings } from "./tournaments.js";
+import { computeTournamentStandings, mergeRoundRobinFixtures } from "./tournaments.js";
 
 const modalRoot = () => document.getElementById("modal-root");
 
@@ -113,9 +113,125 @@ export function openGuestSyncOfferModal({ t, guestMatchCount, onSync, onSkip }) 
 }
 
 export function openMatchSummaryShareModal({ match, snap, t, showToast }) {
-  const body = el("div", { className: "stack-sm center-col" }, [
+  const opts = {
+    theme: "BROADCAST_DARK",
+    ratio: "PORTRAIT",
+    showVenueAndToss: true,
+    showMvp: true,
+    showTopBatters: true,
+    showTopBowlers: true,
+    showStatsStrip: true,
+    customTagline: ""
+  };
+  let latest = { dataUrl: "", blob: null };
+  let renderSeq = 0;
+
+  const previewWrap = el("div", { className: "poster-preview-wrap" }, [
     el("div", { className: "poster-loading muted small", text: "Generating broadcast summary poster…" })
   ]);
+  const controlsWrap = el("div", { className: "poster-controls" });
+  const taglineIn = el("input", {
+    type: "text",
+    className: "input",
+    maxlength: 48,
+    placeholder: "Custom tagline (e.g. Weekend Cup Final)"
+  });
+  let tagTimer = null;
+  taglineIn.addEventListener("input", () => {
+    opts.customTagline = taglineIn.value;
+    clearTimeout(tagTimer);
+    tagTimer = setTimeout(() => { regenerate(); }, 180);
+  });
+
+  const downloadLink = el("a", {
+    href: "#",
+    download: `${(match.teamACode || "match")}_vs_${(match.teamBCode || "live")}.png`,
+    className: "btn btn-ghost",
+    text: "Download PNG"
+  });
+
+  const renderControls = () => {
+    while (controlsWrap.firstChild) controlsWrap.removeChild(controlsWrap.firstChild);
+    controlsWrap.appendChild(el("span", { className: "field-label", text: "Theme Style" }));
+    controlsWrap.appendChild(el("div", { className: "chip-scroll" }, POSTER_THEMES.map((th) => el("button", {
+      type: "button",
+      className: opts.theme === th.id ? "chip active" : "chip",
+      text: th.label,
+      onClick: () => { opts.theme = th.id; renderControls(); regenerate(); }
+    }))));
+
+    controlsWrap.appendChild(el("span", { className: "field-label", text: "Size & Sections" }));
+    const toggles = [
+      ["PORTRAIT", "4:5 Full", opts.ratio === "PORTRAIT", () => { opts.ratio = "PORTRAIT"; }],
+      ["SQUARE", "1:1 Square", opts.ratio === "SQUARE", () => { opts.ratio = "SQUARE"; }],
+      ["mvp", "MVP", opts.showMvp, () => { opts.showMvp = !opts.showMvp; }],
+      ["bat", "Batters", opts.showTopBatters, () => { opts.showTopBatters = !opts.showTopBatters; }],
+      ["bwl", "Bowlers", opts.showTopBowlers, () => { opts.showTopBowlers = !opts.showTopBowlers; }],
+      ["stats", "Stats", opts.showStatsStrip, () => { opts.showStatsStrip = !opts.showStatsStrip; }],
+      ["meta", "Venue/Toss", opts.showVenueAndToss, () => { opts.showVenueAndToss = !opts.showVenueAndToss; }]
+    ];
+    controlsWrap.appendChild(el("div", { className: "chip-scroll" }, toggles.map(([, label, active, act]) => el("button", {
+      type: "button",
+      className: active ? "chip active" : "chip",
+      text: label,
+      onClick: () => { act(); renderControls(); regenerate(); }
+    }))));
+    controlsWrap.appendChild(taglineIn);
+  };
+
+  const regenerate = async () => {
+    const seq = ++renderSeq;
+    try {
+      const res = await renderMatchSummaryPoster(match, snap, opts);
+      if (seq !== renderSeq) return;
+      latest = res;
+      downloadLink.href = res.dataUrl;
+      while (previewWrap.firstChild) previewWrap.removeChild(previewWrap.firstChild);
+      previewWrap.appendChild(el("img", { src: res.dataUrl, alt: `${match.title} summary poster`, className: "poster-img" }));
+    } catch (_) {
+      if (seq !== renderSeq) return;
+      while (previewWrap.firstChild) previewWrap.removeChild(previewWrap.firstChild);
+      previewWrap.appendChild(el("div", { className: "muted small", text: "Could not render poster image." }));
+    }
+  };
+
+  const actionsRow = el("div", { className: "row-gap wrap", style: { justifyContent: "center" } }, [
+    downloadLink,
+    el("button", { type: "button", className: "btn btn-tonal", text: "Full Scorecard PNG", onClick: async () => {
+      try {
+        const full = await renderFullScorecardPoster(match, snap);
+        if (full.blob && navigator.canShare) {
+          const f = new File([full.blob], "creaselive-full-scorecard.png", { type: "image/png" });
+          if (navigator.canShare({ files: [f] })) {
+            await navigator.share({ files: [f], title: `${match.title} Scorecard` });
+            return;
+          }
+        }
+        const a = document.createElement("a");
+        a.href = full.dataUrl;
+        a.download = `${(match.teamACode || "match")}_scorecard.png`;
+        a.click();
+        showToast("Full scorecard saved");
+      } catch (_) {
+        showToast("Could not export scorecard");
+      }
+    }}),
+    el("button", { type: "button", className: "btn btn-primary", text: t.share || "Share Poster", onClick: async () => {
+      if (latest.blob && navigator.canShare) {
+        const file = new File([latest.blob], "creaselive-summary.png", { type: "image/png" });
+        if (navigator.canShare({ files: [file] })) {
+          try {
+            await navigator.share({ files: [file], title: match.title, text: formatShareSummary(match) });
+            return;
+          } catch (_) { /* fall through */ }
+        }
+      }
+      const r = await shareTextOrCopy(match.title, formatShareSummary(match));
+      showToast(r === "copied" ? "Summary copied" : "Shared");
+    }})
+  ]);
+
+  const body = el("div", { className: "stack-sm" }, [previewWrap, controlsWrap, actionsRow]);
   const footer = [
     el("button", { type: "button", className: "btn btn-ghost", text: "Copy Text", onClick: async () => {
       const r = await shareTextOrCopy(match.title, formatShareSummary(match));
@@ -124,50 +240,8 @@ export function openMatchSummaryShareModal({ match, snap, t, showToast }) {
     el("button", { type: "button", className: "btn btn-ghost", text: t.close, onClick: closeModal })
   ];
   openModal(t.sharePoster || "Match Summary Poster", body, footer, true);
-
-  renderMatchSummaryPoster(match, snap).then(({ dataUrl, blob }) => {
-    while (body.firstChild) body.removeChild(body.firstChild);
-    const img = el("img", { src: dataUrl, alt: `${match.title} summary poster`, className: "poster-img" });
-    body.appendChild(img);
-    const actions = el("div", { className: "row-gap wrap", style: { justifyContent: "center" } }, [
-      el("a", { href: dataUrl, download: `${(match.teamACode || "match")}_vs_${(match.teamBCode || "live")}.png`, className: "btn btn-ghost", text: "Download PNG" }),
-      el("button", { type: "button", className: "btn btn-tonal", text: "Full Scorecard PNG", onClick: async () => {
-        try {
-          const full = await renderFullScorecardPoster(match, snap);
-          if (full.blob && navigator.canShare) {
-            const f = new File([full.blob], "creaselive-full-scorecard.png", { type: "image/png" });
-            if (navigator.canShare({ files: [f] })) {
-              await navigator.share({ files: [f], title: `${match.title} Scorecard` });
-              return;
-            }
-          }
-          const a = document.createElement("a");
-          a.href = full.dataUrl;
-          a.download = `${(match.teamACode || "match")}_scorecard.png`;
-          a.click();
-          showToast("Full scorecard saved");
-        } catch (_) {
-          showToast("Could not export scorecard");
-        }
-      }}),
-      el("button", { type: "button", className: "btn btn-primary", text: t.share || "Share Poster", onClick: async () => {
-        if (blob && navigator.canShare) {
-          const file = new File([blob], "creaslive-summary.png", { type: "image/png" });
-          if (navigator.canShare({ files: [file] })) {
-            try {
-              await navigator.share({ files: [file], title: match.title, text: formatShareSummary(match) });
-              return;
-            } catch (_) { /* fall through */ }
-          }
-        }
-        const r = await shareTextOrCopy(match.title, formatShareSummary(match));
-        showToast(r === "copied" ? "Summary copied" : "Shared");
-      }})
-    ]);
-    body.appendChild(actions);
-  }).catch(() => {
-    body.textContent = "Could not render poster image.";
-  });
+  renderControls();
+  regenerate();
 }
 
 // Reusable squad editor block (add single or comma-separated, numbered rows, inline rename, remove, conditional clear)
@@ -2164,10 +2238,10 @@ export function openCreateTournamentModal({ onCreate }) {
   const oversIn = el("input", { type: "number", className: "input mono", min: "1", max: "200", value: "20" });
   const maxBwlIn = el("input", { type: "number", className: "input mono", min: "1", max: "100", value: "4" });
   const drsIn = el("input", { type: "number", className: "input mono", min: "0", max: "10", value: "2" });
-  const venueIn = el("input", { type: "text", className: "input", placeholder: "Stadium name" });
+  const venueIn = el("input", { type: "text", className: "input", placeholder: "Stadium name (optional)" });
   const errEl = el("div", { className: "alert-strip danger hidden", role: "alert" });
 
-  const drafts = [0, 1, 2, 3].map((i) => ({
+  const drafts = [0, 1].map((i) => ({
     id: `t_${Date.now().toString(36)}_${i}`,
     name: "",
     code: "",
@@ -2176,13 +2250,13 @@ export function openCreateTournamentModal({ onCreate }) {
   }));
 
   const fmtWrap = el("div", { className: "row-gap wrap" });
-  const countWrap = el("div", { className: "row-gap wrap" });
+  const countWrap = el("div", { className: "chip-scroll" });
   const teamsWrap = el("div", { className: "stack-sm" });
   const rrToggle = el("input", { type: "checkbox", checked: false });
   rrToggle.addEventListener("change", () => { doubleRoundRobin = rrToggle.checked; });
 
   const setTeamCount = (target) => {
-    const safe = Math.max(2, Math.min(12, target));
+    const safe = Math.max(0, Math.min(16, target));
     while (drafts.length < safe) {
       const idx = drafts.length;
       drafts.push({
@@ -2217,11 +2291,11 @@ export function openCreateTournamentModal({ onCreate }) {
 
   const renderCounts = () => {
     while (countWrap.firstChild) countWrap.removeChild(countWrap.firstChild);
-    [2, 3, 4, 5, 6, 8].forEach((n) => {
+    [0, 2, 3, 4, 5, 6, 8].forEach((n) => {
       countWrap.appendChild(el("button", {
         type: "button",
         className: drafts.length === n ? "chip active" : "chip",
-        text: `${n} Teams`,
+        text: n === 0 ? "Later" : `${n} Teams`,
         onClick: () => setTeamCount(n)
       }));
     });
@@ -2229,8 +2303,15 @@ export function openCreateTournamentModal({ onCreate }) {
 
   const renderTeams = () => {
     while (teamsWrap.firstChild) teamsWrap.removeChild(teamsWrap.firstChild);
+    if (drafts.length === 0) {
+      teamsWrap.appendChild(el("div", {
+        className: "tn-team-card tiny muted",
+        text: "No teams added yet. You can add teams, players, and schedule matches anytime later inside the tournament hub."
+      }));
+      return;
+    }
     drafts.forEach((d, idx) => {
-      const tName = el("input", { type: "text", className: "input", value: d.name, placeholder: "Team Name *" });
+      const tName = el("input", { type: "text", className: "input", value: d.name, placeholder: "Team Name" });
       tName.addEventListener("input", () => { d.name = tName.value; errEl.classList.add("hidden"); });
       const tCode = el("input", { type: "text", className: "input mono", value: d.code, maxlength: 5, placeholder: "Code" });
       tCode.addEventListener("input", () => { d.code = tCode.value.toUpperCase(); tCode.value = d.code; });
@@ -2238,7 +2319,7 @@ export function openCreateTournamentModal({ onCreate }) {
         className: "input",
         rows: 2,
         value: d.playersText,
-        placeholder: "Players (comma-separated)"
+        placeholder: "Players (optional, comma-separated)"
       });
       tPlayers.addEventListener("input", () => { d.playersText = tPlayers.value; });
 
@@ -2255,14 +2336,12 @@ export function openCreateTournamentModal({ onCreate }) {
 
       const header = el("div", { className: "row-between" }, [
         el("strong", { className: "tiny accent-text", text: `TEAM ${idx + 1}` }),
-        drafts.length > 2
-          ? el("button", {
-            type: "button",
-            className: "icon-btn",
-            "aria-label": `Remove team ${idx + 1}`,
-            onClick: () => { drafts.splice(idx, 1); renderCounts(); renderTeams(); }
-          }, [svgIcon("trash", 15)])
-          : null
+        el("button", {
+          type: "button",
+          className: "icon-btn",
+          "aria-label": `Remove team ${idx + 1}`,
+          onClick: () => { drafts.splice(idx, 1); renderCounts(); renderTeams(); }
+        }, [svgIcon("trash", 15)])
       ]);
 
       teamsWrap.appendChild(el("div", { className: "tn-team-card" }, [
@@ -2279,6 +2358,11 @@ export function openCreateTournamentModal({ onCreate }) {
   renderTeams();
 
   const body = el("div", { className: "match-form" }, [
+    el("p", {
+      className: "tiny muted",
+      style: { margin: 0 },
+      text: "Set up everything now or create it first and add teams, players, and matches anytime later."
+    }),
     field("Tournament Name *", nameIn),
     formSection("Format & Rules", [
       fmtWrap,
@@ -2287,7 +2371,7 @@ export function openCreateTournamentModal({ onCreate }) {
         field("Max/Bowler", maxBwlIn),
         field("DRS", drsIn)
       ]),
-      field("Default Venue", venueIn),
+      field("Default Venue (optional)", venueIn),
       el("label", { className: "row-between tn-toggle-row" }, [
         el("div", { className: "stack-0" }, [
           el("span", { className: "dls-stepper-label", text: "Double Round-Robin" }),
@@ -2296,8 +2380,8 @@ export function openCreateTournamentModal({ onCreate }) {
         rrToggle
       ])
     ]),
-    formSection("Teams & Players", [
-      el("div", { className: "row-between" }, [
+    formSection("Teams & Players (Optional Now)", [
+      el("div", { className: "row-between", style: { gap: "8px" } }, [
         countWrap,
         el("button", {
           type: "button",
@@ -2311,14 +2395,19 @@ export function openCreateTournamentModal({ onCreate }) {
     errEl
   ]);
 
-  openModal("Create Tournament", body, [
+  openModal("New Tournament", body, [
     el("button", { type: "button", className: "btn btn-ghost", text: "Cancel", onClick: closeModal }),
     el("button", {
       type: "button",
       className: "btn btn-primary",
-      text: "Start Tournament",
+      text: "Create Tournament",
       onClick: () => {
         const cleanName = nameIn.value.trim();
+        if (!cleanName) {
+          errEl.textContent = "Please enter a tournament name.";
+          errEl.classList.remove("hidden");
+          return;
+        }
         const builtTeams = drafts.map((d) => {
           const nm = String(d.name || "").trim();
           if (!nm) return null;
@@ -2332,16 +2421,6 @@ export function openCreateTournamentModal({ onCreate }) {
           };
         }).filter(Boolean);
 
-        if (!cleanName) {
-          errEl.textContent = "Please enter a tournament name.";
-          errEl.classList.remove("hidden");
-          return;
-        }
-        if (builtTeams.length < 2) {
-          errEl.textContent = "Please enter at least 2 team names.";
-          errEl.classList.remove("hidden");
-          return;
-        }
         closeModal();
         onCreate?.({
           name: cleanName,
@@ -2359,52 +2438,128 @@ export function openCreateTournamentModal({ onCreate }) {
 }
 
 export function openTournamentHubModal({
-  tournament, allMatches, onSaveTournament, onDeleteTournament, onStartFixture, onOpenMatch
+  tournament, allMatches, onSaveTournament, onDeleteTournament, onStartFixture, onOpenMatch, initialTab = "fixtures"
 }) {
-  let activeTab = "fixtures"; // fixtures | points | teams
+  let activeTab = initialTab; // fixtures | points | teams | settings
   let current = { ...tournament };
 
-  const tabBar = el("div", { className: "seg-3" });
+  const tabBar = el("div", { className: "seg-4" });
   const content = el("div", { className: "stack-sm" });
   const byId = new Map((allMatches || []).map((m) => [m.id, m]));
   const teamById = (id) => (current.teams || []).find((tm) => tm.id === id);
 
-  const openAddFixtureInline = () => {
+  const reopenHub = (tab = activeTab) => {
+    openTournamentHubModal({
+      tournament: current,
+      allMatches,
+      onSaveTournament,
+      onDeleteTournament,
+      onStartFixture,
+      onOpenMatch,
+      initialTab: tab
+    });
+  };
+
+  const openFixtureEditor = (existingFx = null) => {
     if ((current.teams || []).length < 2) return;
-    let aId = current.teams[0].id;
-    let bId = current.teams[1].id;
-    const roundIn = el("input", { type: "text", className: "input", value: "Final" });
-    const aSel = el("select", { className: "input" }, current.teams.map((tm) => el("option", { value: tm.id, text: `${tm.name} (${tm.code})` })));
-    const bSel = el("select", { className: "input" }, current.teams.map((tm, i) => el("option", { value: tm.id, text: `${tm.name} (${tm.code})`, selected: i === 1 })));
+    let aId = existingFx ? existingFx.teamAId : current.teams[0].id;
+    let bId = existingFx ? existingFx.teamBId : current.teams[1].id;
+    const roundIn = el("input", { type: "text", className: "input", value: existingFx?.roundLabel || "League", placeholder: "League, Semi-Final, Final" });
+    const aSel = el("select", { className: "input" }, current.teams.map((tm) => el("option", { value: tm.id, text: `${tm.name} (${tm.code})`, selected: tm.id === aId })));
+    const bSel = el("select", { className: "input" }, current.teams.map((tm) => el("option", { value: tm.id, text: `${tm.name} (${tm.code})`, selected: tm.id === bId })));
     aSel.addEventListener("change", () => { aId = aSel.value; });
     bSel.addEventListener("change", () => { bId = bSel.value; });
 
-    openModal("Add Fixture", el("div", { className: "match-form" }, [
+    openModal(existingFx ? `Edit Match M${existingFx.matchNumber}` : "Add Match", el("div", { className: "match-form" }, [
       field("Round Label", roundIn),
       field("Team A", aSel),
       field("Team B", bSel)
     ]), [
-      el("button", { type: "button", className: "btn btn-ghost", text: "Cancel", onClick: () => openTournamentHubModal({ tournament: current, allMatches, onSaveTournament, onDeleteTournament, onStartFixture, onOpenMatch }) }),
+      el("button", { type: "button", className: "btn btn-ghost", text: "Cancel", onClick: () => reopenHub("fixtures") }),
       el("button", {
         type: "button",
         className: "btn btn-primary",
-        text: "Add",
+        text: existingFx ? "Save" : "Add",
         onClick: async () => {
           if (aId === bId) return;
-          const nextNum = Math.max(0, ...(current.fixtures || []).map((f) => Number(f.matchNumber || 0))) + 1;
-          current = {
-            ...current,
-            fixtures: [...(current.fixtures || []), {
+          let updatedFixtures;
+          if (!existingFx) {
+            const nextNum = Math.max(0, ...(current.fixtures || []).map((f) => Number(f.matchNumber || 0))) + 1;
+            updatedFixtures = [...(current.fixtures || []), {
               id: `fx_${nextNum}_${Date.now().toString(36).slice(-4)}`,
-              roundLabel: roundIn.value.trim() || "Knockout",
+              roundLabel: roundIn.value.trim() || "League",
               matchNumber: nextNum,
               teamAId: aId,
               teamBId: bId,
               matchId: ""
-            }]
-          };
+            }];
+          } else {
+            updatedFixtures = (current.fixtures || []).map((f) =>
+              f.id === existingFx.id ? { ...f, roundLabel: roundIn.value.trim() || "League", teamAId: aId, teamBId: bId } : f
+            );
+          }
+          current = { ...current, fixtures: updatedFixtures };
           await onSaveTournament?.(current);
-          openTournamentHubModal({ tournament: current, allMatches, onSaveTournament, onDeleteTournament, onStartFixture, onOpenMatch });
+          reopenHub("fixtures");
+        }
+      })
+    ]);
+  };
+
+  const openTeamEditor = (existingTeam = null) => {
+    let colorHex = existingTeam?.colorHex || TEAM_COLOR_PALETTE[(current.teams || []).length % TEAM_COLOR_PALETTE.length]?.hex || "";
+    const tName = el("input", { type: "text", className: "input", value: existingTeam?.name || "", placeholder: "Team Name *" });
+    const tCode = el("input", { type: "text", className: "input mono", maxlength: 5, value: existingTeam?.code || "", placeholder: "Short Code" });
+    tCode.addEventListener("input", () => { tCode.value = tCode.value.toUpperCase(); });
+    const tPlayers = el("textarea", {
+      className: "input",
+      rows: 3,
+      value: (existingTeam?.players || []).join(", "),
+      placeholder: "Players (comma-separated, add now or later)"
+    });
+    const swatches = el("div", { className: "color-swatches" });
+    const drawSwatches = () => {
+      while (swatches.firstChild) swatches.removeChild(swatches.firstChild);
+      TEAM_COLOR_PALETTE.forEach((opt) => {
+        swatches.appendChild(el("button", {
+          type: "button",
+          className: colorHex === opt.hex ? "color-swatch active" : "color-swatch",
+          "aria-label": opt.name,
+          style: { background: opt.hex },
+          onClick: () => { colorHex = colorHex === opt.hex ? "" : opt.hex; drawSwatches(); }
+        }));
+      });
+    };
+    drawSwatches();
+
+    openModal(existingTeam ? "Edit Team" : "Add Team", el("div", { className: "match-form" }, [
+      field("Team Name *", tName),
+      field("Short Code", tCode),
+      el("div", { className: "stack-xs" }, [el("span", { className: "field-label", text: "Jersey Color" }), swatches]),
+      field("Players (optional, comma-separated)", tPlayers)
+    ]), [
+      el("button", { type: "button", className: "btn btn-ghost", text: "Cancel", onClick: () => reopenHub("teams") }),
+      el("button", {
+        type: "button",
+        className: "btn btn-primary",
+        text: existingTeam ? "Save Team" : "Add Team",
+        onClick: async () => {
+          const clean = tName.value.trim();
+          if (!clean) return;
+          const players = [...new Set(tPlayers.value.split(/[,\n]+/).map((x) => x.trim()).filter(Boolean))];
+          const saved = {
+            id: existingTeam?.id || `t_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+            name: clean,
+            code: (tCode.value.trim().toUpperCase() || makeCode(clean, "TM")).slice(0, 6),
+            colorHex,
+            players
+          };
+          const updatedTeams = existingTeam
+            ? (current.teams || []).map((x) => x.id === existingTeam.id ? saved : x)
+            : [...(current.teams || []), saved];
+          current = { ...current, teams: updatedTeams };
+          await onSaveTournament?.(current);
+          reopenHub("teams");
         }
       })
     ]);
@@ -2415,10 +2570,49 @@ export function openTournamentHubModal({
     const standings = computeTournamentStandings(current, allMatches);
 
     if (activeTab === "fixtures") {
-      content.appendChild(el("div", { className: "row-between" }, [
+      content.appendChild(el("div", { className: "row-between", style: { gap: "6px", flexWrap: "wrap" } }, [
         el("span", { className: "tiny muted bold", text: `${standings.completedMatches} / ${standings.totalMatches} COMPLETED` }),
-        el("button", { type: "button", className: "btn btn-sm btn-tonal", text: "+ Add Knockout", onClick: openAddFixtureInline })
+        (current.teams || []).length >= 2
+          ? el("div", { className: "row-gap", style: { gap: "6px" } }, [
+              el("button", {
+                type: "button",
+                className: "btn btn-sm btn-ghost",
+                text: "Auto",
+                onClick: async () => {
+                  current = { ...current, fixtures: mergeRoundRobinFixtures(current.fixtures, current.teams, current.doubleRoundRobin) };
+                  await onSaveTournament?.(current);
+                  renderContent();
+                }
+              }),
+              el("button", { type: "button", className: "btn btn-sm btn-tonal", text: "+ Add Match", onClick: () => openFixtureEditor(null) })
+            ])
+          : null
       ]));
+
+      if ((current.teams || []).length < 2) {
+        content.appendChild(el("div", { className: "tn-team-card stack-sm" }, [
+          el("span", { className: "small muted", text: "Add at least 2 teams to schedule fixtures and start tournament matches." }),
+          el("button", { type: "button", className: "btn btn-sm btn-primary", text: "+ Add Team", onClick: () => openTeamEditor(null) })
+        ]));
+      } else if (!(current.fixtures || []).length) {
+        content.appendChild(el("div", { className: "tn-team-card stack-sm" }, [
+          el("span", { className: "small muted", text: "No matches scheduled yet. Generate a round-robin schedule automatically or add matches manually." }),
+          el("div", { className: "row-gap wrap" }, [
+            el("button", {
+              type: "button",
+              className: "btn btn-sm btn-primary",
+              text: "Generate Round-Robin",
+              onClick: async () => {
+                current = { ...current, fixtures: mergeRoundRobinFixtures(current.fixtures, current.teams, current.doubleRoundRobin) };
+                await onSaveTournament?.(current);
+                renderContent();
+              }
+            }),
+            el("button", { type: "button", className: "btn btn-sm btn-tonal", text: "Manual Match", onClick: () => openFixtureEditor(null) })
+          ])
+        ]));
+      }
+
       (current.fixtures || []).forEach((fx) => {
         const tA = teamById(fx.teamAId);
         const tB = teamById(fx.teamBId);
@@ -2432,27 +2626,44 @@ export function openTournamentHubModal({
             subLine = inn ? `${inn.bc || ""} ${inn.r || 0}/${inn.w || 0} (${oversText(inn.lb || 0)})` : "LIVE";
           }
         }
-        content.appendChild(el("div", { className: "tn-fixture-card" }, [
-          el("div", { className: "stack-0", style: { flex: "1", minWidth: 0 } }, [
-            el("span", { className: "tiny muted", text: `M${fx.matchNumber} • ${fx.roundLabel}` }),
-            el("strong", { text: `${tA?.code || "TBA"} vs ${tB?.code || "TBA"}` }),
-            el("span", { className: lm ? "tiny accent-text" : "tiny muted", text: subLine })
-          ]),
-          lm
-            ? el("button", {
-              type: "button",
-              className: "btn btn-sm btn-tonal",
-              text: lm.status === "COMPLETED" ? "Summary" : "Score Live",
-              onClick: () => { closeModal(); onOpenMatch?.(lm.id); }
-            })
-            : (tA && tB
+        content.appendChild(el("div", { className: "tn-fixture-card", style: { flexDirection: "column", alignItems: "stretch" } }, [
+          el("div", { className: "row-between", style: { gap: "10px" } }, [
+            el("div", { className: "stack-0", style: { flex: "1", minWidth: 0 } }, [
+              el("span", { className: "tiny muted", text: `M${fx.matchNumber} • ${fx.roundLabel}` }),
+              el("strong", { text: `${tA?.code || "TBA"} vs ${tB?.code || "TBA"}` }),
+              el("span", { className: lm ? "tiny accent-text" : "tiny muted", text: subLine })
+            ]),
+            lm
               ? el("button", {
                 type: "button",
-                className: "btn btn-sm btn-primary",
-                text: "Start",
-                onClick: () => { closeModal(); onStartFixture?.(current, fx); }
+                className: "btn btn-sm btn-tonal",
+                text: lm.status === "COMPLETED" ? "Summary" : "Score Live",
+                onClick: () => { closeModal(); onOpenMatch?.(lm.id); }
               })
-              : null)
+              : (tA && tB
+                ? el("button", {
+                  type: "button",
+                  className: "btn btn-sm btn-primary",
+                  text: "Start",
+                  onClick: () => { closeModal(); onStartFixture?.(current, fx); }
+                })
+                : null)
+          ]),
+          !lm
+            ? el("div", { className: "row-gap", style: { justifyContent: "flex-end", gap: "4px" } }, [
+                el("button", { type: "button", className: "btn btn-sm btn-ghost", text: "Edit", onClick: () => openFixtureEditor(fx) }),
+                el("button", {
+                  type: "button",
+                  className: "btn btn-sm btn-ghost danger-text",
+                  text: "Remove",
+                  onClick: async () => {
+                    current = { ...current, fixtures: (current.fixtures || []).filter((x) => x.id !== fx.id) };
+                    await onSaveTournament?.(current);
+                    renderContent();
+                  }
+                })
+              ])
+            : null
         ]));
       });
     } else if (activeTab === "points") {
@@ -2481,19 +2692,27 @@ export function openTournamentHubModal({
         ])))
       ]);
       content.appendChild(el("div", { className: "table-wrap" }, [table]));
-    } else {
+    } else if (activeTab === "teams") {
+      content.appendChild(el("div", { className: "row-between" }, [
+        el("span", { className: "tiny muted bold", text: `REGISTERED TEAMS (${(current.teams || []).length})` }),
+        el("button", { type: "button", className: "btn btn-sm btn-primary", text: "+ Add Team", onClick: () => openTeamEditor(null) })
+      ]));
+      if (!(current.teams || []).length) {
+        content.appendChild(el("div", { className: "tn-team-card tiny muted", text: "No teams yet. Tap \"+ Add Team\" to register squads anytime." }));
+      }
       (current.teams || []).forEach((tm) => {
-        const addIn = el("input", { type: "text", className: "input", placeholder: "Add player name" });
+        const locked = (current.fixtures || []).some((fx) => fx.matchId && (fx.teamAId === tm.id || fx.teamBId === tm.id));
+        const addIn = el("input", { type: "text", className: "input", placeholder: "Add player(s), comma-sep" });
         const addBtn = el("button", {
           type: "button",
           className: "btn btn-sm btn-primary",
           text: "Add",
           onClick: async () => {
-            const p = addIn.value.trim();
-            if (!p) return;
+            const parts = addIn.value.split(/[,\n]+/).map((x) => x.trim()).filter(Boolean);
+            if (!parts.length) return;
             current = {
               ...current,
-              teams: current.teams.map((x) => x.id === tm.id ? { ...x, players: [...new Set([...(x.players || []), p])] } : x)
+              teams: current.teams.map((x) => x.id === tm.id ? { ...x, players: [...new Set([...(x.players || []), ...parts])] } : x)
             };
             await onSaveTournament?.(current);
             renderContent();
@@ -2518,12 +2737,30 @@ export function openTournamentHubModal({
           ])
         ));
         content.appendChild(el("div", { className: "tn-team-card" }, [
-          el("div", { className: "row-between" }, [
-            el("div", { className: "row-gap" }, [
+          el("div", { className: "row-between", style: { gap: "6px" } }, [
+            el("div", { className: "row-gap", style: { minWidth: 0, flex: "1" } }, [
               el("span", { className: "team-dot", style: { background: tm.colorHex || "var(--primary)" } }),
               el("strong", { text: `${tm.name} (${tm.code})` })
             ]),
-            el("span", { className: "tiny muted mono", text: `${(tm.players || []).length} players` })
+            el("div", { className: "row-gap", style: { gap: "2px" } }, [
+              el("button", { type: "button", className: "btn btn-sm btn-ghost", text: "Edit", onClick: () => openTeamEditor(tm) }),
+              !locked
+                ? el("button", {
+                  type: "button",
+                  className: "btn btn-sm btn-ghost danger-text",
+                  text: "Del",
+                  onClick: async () => {
+                    current = {
+                      ...current,
+                      teams: (current.teams || []).filter((x) => x.id !== tm.id),
+                      fixtures: (current.fixtures || []).filter((fx) => fx.matchId || (fx.teamAId !== tm.id && fx.teamBId !== tm.id))
+                    };
+                    await onSaveTournament?.(current);
+                    renderContent();
+                  }
+                })
+                : null
+            ])
           ]),
           (tm.players || []).length ? pList : el("span", { className: "tiny muted", text: "No players added yet." }),
           el("div", { className: "row-gap" }, [
@@ -2532,12 +2769,71 @@ export function openTournamentHubModal({
           ])
         ]));
       });
+    } else {
+      // Live Settings Tab
+      let fmt = current.format || "T20I";
+      let dbl = Boolean(current.doubleRoundRobin);
+      const nameIn = el("input", { type: "text", className: "input", value: current.name || "" });
+      const oversIn = el("input", { type: "number", className: "input mono", min: "1", max: "200", value: String(current.totalOvers || 20) });
+      const maxBwlIn = el("input", { type: "number", className: "input mono", min: "1", max: "100", value: String(current.maxOversPerBowler || 4) });
+      const drsIn = el("input", { type: "number", className: "input mono", min: "0", max: "10", value: String(current.drsPerTeam ?? 2) });
+      const venueIn = el("input", { type: "text", className: "input", value: current.venue || "" });
+      const rrChk = el("input", { type: "checkbox", checked: dbl });
+      rrChk.addEventListener("change", () => { dbl = rrChk.checked; });
+      const fmtRow = el("div", { className: "row-gap wrap" });
+      const drawFmt = () => {
+        while (fmtRow.firstChild) fmtRow.removeChild(fmtRow.firstChild);
+        [["T20I", "T20I", 20, 4], ["ODI", "ODI", 50, 10], ["CUSTOM", "Custom", 10, 2]].forEach(([c, lbl, ov, mb]) => {
+          fmtRow.appendChild(el("button", {
+            type: "button",
+            className: fmt === c ? "chip active" : "chip",
+            text: lbl,
+            onClick: () => { fmt = c; oversIn.value = String(ov); maxBwlIn.value = String(mb); drawFmt(); }
+          }));
+        });
+      };
+      drawFmt();
+
+      content.appendChild(el("div", { className: "match-form" }, [
+        field("Tournament Name *", nameIn),
+        el("div", { className: "stack-xs" }, [el("span", { className: "field-label", text: "Format" }), fmtRow]),
+        el("div", { className: "grid-3" }, [field("Overs", oversIn), field("Max/Bowler", maxBwlIn), field("DRS", drsIn)]),
+        field("Default Venue", venueIn),
+        el("label", { className: "row-between tn-toggle-row" }, [
+          el("div", { className: "stack-0" }, [
+            el("span", { className: "dls-stepper-label", text: "Double Round-Robin" }),
+            el("span", { className: "tiny muted", text: "Used when auto-generating fixtures" })
+          ]),
+          rrChk
+        ]),
+        el("button", {
+          type: "button",
+          className: "btn btn-primary",
+          text: "Save Settings",
+          onClick: async () => {
+            const nm = nameIn.value.trim();
+            if (!nm) return;
+            current = {
+              ...current,
+              name: nm,
+              format: fmt,
+              totalOvers: Math.max(1, Math.min(200, Math.floor(Number(oversIn.value || 20)))),
+              maxOversPerBowler: Math.max(1, Math.min(100, Math.floor(Number(maxBwlIn.value || 4)))),
+              drsPerTeam: Math.max(0, Math.min(10, Math.floor(Number(drsIn.value || 2)))),
+              venue: venueIn.value.trim() || "Stadium",
+              doubleRoundRobin: dbl
+            };
+            await onSaveTournament?.(current);
+            reopenHub("settings");
+          }
+        })
+      ]));
     }
   };
 
   const renderTabs = () => {
     while (tabBar.firstChild) tabBar.removeChild(tabBar.firstChild);
-    [["fixtures", "Fixtures"], ["points", "Points Table"], ["teams", "Teams"]].forEach(([k, label]) => {
+    [["fixtures", "Fixtures"], ["points", "Points"], ["teams", "Teams"], ["settings", "Settings"]].forEach(([k, label]) => {
       tabBar.appendChild(el("button", {
         type: "button",
         className: activeTab === k ? "seg-opt active" : "seg-opt",

@@ -176,6 +176,43 @@ object TournamentCodec {
         return list
     }
 
+    fun mergeRoundRobinFixtures(
+        existingFixtures: List<TournamentFixture>,
+        teams: List<TournamentTeam>,
+        doubleRoundRobin: Boolean
+    ): List<TournamentFixture> {
+        if (teams.size < 2) return existingFixtures
+        val started = existingFixtures.filter { it.matchId.isNotBlank() }
+        val existingKeys = started.map { "${it.teamAId}|${it.teamBId}" }.toMutableSet()
+        val existingUnplayedKeys = existingFixtures
+            .filter { it.matchId.isBlank() }
+            .map { "${it.teamAId}|${it.teamBId}" }
+            .toSet()
+        val generated = generateRoundRobinFixtures(teams, doubleRoundRobin)
+        val merged = existingFixtures.toMutableList()
+        var nextNum = (merged.maxOfOrNull { it.matchNumber } ?: 0) + 1
+        generated.forEach { g ->
+            val key = "${g.teamAId}|${g.teamBId}"
+            val revKey = "${g.teamBId}|${g.teamAId}"
+            val alreadyExists = if (doubleRoundRobin) {
+                key in existingKeys || key in existingUnplayedKeys
+            } else {
+                key in existingKeys || revKey in existingKeys || key in existingUnplayedKeys || revKey in existingUnplayedKeys
+            }
+            if (!alreadyExists) {
+                merged.add(
+                    g.copy(
+                        id = "fx_${nextNum}_${g.teamAId.take(4)}_${g.teamBId.take(4)}",
+                        matchNumber = nextNum
+                    )
+                )
+                existingKeys.add(key)
+                nextNum++
+            }
+        }
+        return merged
+    }
+
     fun computeStandings(
         tournament: CricketTournament,
         allMatches: List<CricketMatch>
