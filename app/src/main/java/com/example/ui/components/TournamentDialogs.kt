@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -18,14 +19,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SportsCricket
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -67,6 +72,7 @@ import com.example.data.model.TossDecision
 import com.example.data.model.TournamentCodec
 import com.example.data.model.TournamentFixture
 import com.example.data.model.TournamentTeam
+import com.example.data.model.TournamentType
 import com.example.domain.DlsAndSeries
 import java.util.UUID
 
@@ -90,16 +96,20 @@ fun CreateTournamentDialog(
         venue: String,
         drsPerTeam: Int,
         doubleRoundRobin: Boolean,
-        teams: List<TournamentTeam>
+        teams: List<TournamentTeam>,
+        tournamentType: TournamentType,
+        shuffleKnockout: Boolean
     ) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
+    var tournamentType by remember { mutableStateOf(TournamentType.LEAGUE) }
     var format by remember { mutableStateOf(MatchFormat.T20I) }
     var oversText by remember { mutableStateOf("20") }
     var maxBowlerText by remember { mutableStateOf("4") }
     var venue by remember { mutableStateOf("") }
     var drsText by remember { mutableStateOf("2") }
     var doubleRoundRobin by remember { mutableStateOf(false) }
+    var shuffleKnockout by remember { mutableStateOf(false) }
     var attempted by remember { mutableStateOf(false) }
 
     val teamDrafts = remember {
@@ -169,6 +179,17 @@ fun CreateTournamentDialog(
                     modifier = Modifier.fillMaxWidth().testTag("tournament_name_input")
                 )
 
+                Text(
+                    "Tournament System",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TournamentTypeSelector(
+                    selected = tournamentType,
+                    onSelect = { tournamentType = it }
+                )
+
                 Text("Format & Rules", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -223,21 +244,45 @@ fun CreateTournamentDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                if (tournamentType == TournamentType.LEAGUE) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Double Round-Robin", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                            Text("Each team plays every other team twice", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Double Round-Robin", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text("Each team plays every other team twice", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(checked = doubleRoundRobin, onCheckedChange = { doubleRoundRobin = it })
                         }
-                        Switch(checked = doubleRoundRobin, onCheckedChange = { doubleRoundRobin = it })
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Shuffle Bracket Seed", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(
+                                    knockoutSummaryText(teamDrafts.size),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(checked = shuffleKnockout, onCheckedChange = { shuffleKnockout = it })
+                        }
                     }
                 }
 
@@ -399,7 +444,9 @@ fun CreateTournamentDialog(
                                 venue.trim().ifBlank { "Stadium" },
                                 drsText.toIntOrNull()?.coerceIn(0, 10) ?: 2,
                                 doubleRoundRobin,
-                                builtTeams
+                                builtTeams,
+                                tournamentType,
+                                shuffleKnockout
                             )
                         },
                         modifier = Modifier.weight(1.4f).testTag("confirm_create_tournament_btn")
@@ -433,7 +480,17 @@ fun TournamentHubDialog(
     val standings = remember(tournament, allMatches) {
         TournamentCodec.computeStandings(tournament, allMatches)
     }
+    val bracket = remember(tournament, allMatches) {
+        if (tournament.isKnockout) TournamentCodec.resolveKnockoutBracket(tournament, allMatches) else null
+    }
     val matchesById = remember(allMatches) { allMatches.associateBy { it.id } }
+    val doneCount = bracket?.completedMatches ?: standings.completedMatches
+    val totalCount = bracket?.totalMatches ?: standings.totalMatches
+    val tabLabels = if (tournament.isKnockout) {
+        listOf("Bracket", "Matches", "Teams", "Settings")
+    } else {
+        listOf("Fixtures", "Points", "Teams", "Settings")
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -459,13 +516,13 @@ fun TournamentHubDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                             Text(tournament.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Text(
-                            "${tournament.formatEnum.label} • ${tournament.totalOvers} ov • ${tournament.teams.size} teams • ${standings.completedMatches}/${standings.totalMatches} done",
+                            "${tournament.typeEnum.label} • ${tournament.formatEnum.label} • ${tournament.totalOvers} ov • ${tournament.teams.size} teams • $doneCount/$totalCount done",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -485,7 +542,7 @@ fun TournamentHubDialog(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf("Fixtures", "Points", "Teams", "Settings").forEachIndexed { idx, label ->
+                    tabLabels.forEachIndexed { idx, label ->
                         FilterChip(
                             selected = activeTab == idx,
                             onClick = { activeTab = idx },
@@ -497,6 +554,19 @@ fun TournamentHubDialog(
 
                 when (activeTab) {
                     0 -> {
+                        if (tournament.isKnockout && bracket != null) {
+                            KnockoutBracketTab(
+                                tournament = tournament,
+                                bracket = bracket,
+                                onAddTeamClick = { activeTab = 2; showAddTeam = true },
+                                onGenerateBracket = { shuffle ->
+                                    val generated = TournamentCodec.generateKnockoutBracketFixtures(tournament.teams, shuffle = shuffle)
+                                    onSaveTournament(tournament.copy(fixtures = generated, updatedAtMillis = System.currentTimeMillis()))
+                                },
+                                onStartFixture = { resolvedFx -> onStartFixture(tournament, resolvedFx) },
+                                onOpenMatch = onOpenMatch
+                            )
+                        } else {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -662,15 +732,31 @@ fun TournamentHubDialog(
                                 }
                             }
                         }
+                        }
                     }
 
                     1 -> {
-                        Text(
-                            "2 pts Win  •  1 pt Tie / No Result  •  ICC NRR",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        PointsTableContent(standings = standings)
+                        if (tournament.isKnockout && bracket != null) {
+                            KnockoutMatchesListTab(
+                                tournament = tournament,
+                                bracket = bracket,
+                                onAddFixture = { showAddFixture = true },
+                                onEditFixture = { editingFixture = it },
+                                onDeleteFixture = { fxId ->
+                                    val remaining = tournament.fixtures.filterNot { it.id == fxId }
+                                    onSaveTournament(tournament.copy(fixtures = remaining, updatedAtMillis = System.currentTimeMillis()))
+                                },
+                                onStartFixture = { resolvedFx -> onStartFixture(tournament, resolvedFx) },
+                                onOpenMatch = onOpenMatch
+                            )
+                        } else {
+                            Text(
+                                "2 pts Win  •  1 pt Tie / No Result  •  ICC NRR",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            PointsTableContent(standings = standings)
+                        }
                     }
 
                     2 -> {
@@ -1001,6 +1087,7 @@ private fun TournamentSettingsTab(
     onSave: (CricketTournament) -> Unit
 ) {
     var name by remember(tournament.id, tournament.name) { mutableStateOf(tournament.name) }
+    var tournamentType by remember(tournament.id, tournament.tournamentType) { mutableStateOf(tournament.typeEnum) }
     var format by remember(tournament.id, tournament.format) { mutableStateOf(tournament.formatEnum) }
     var oversText by remember(tournament.id, tournament.totalOvers) { mutableStateOf(tournament.totalOvers.toString()) }
     var maxBowlerText by remember(tournament.id, tournament.maxOversPerBowler) { mutableStateOf(tournament.maxOversPerBowler.toString()) }
@@ -1010,6 +1097,8 @@ private fun TournamentSettingsTab(
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Tournament Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Text("Tournament System", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TournamentTypeSelector(selected = tournamentType, onSelect = { tournamentType = it })
         Text("Format", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(MatchFormat.T20I, MatchFormat.ODI, MatchFormat.CUSTOM).forEach { fmt ->
@@ -1030,13 +1119,15 @@ private fun TournamentSettingsTab(
             OutlinedTextField(value = drsText, onValueChange = { drsText = it.filter(Char::isDigit).take(1) }, label = { Text("DRS") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(0.8f))
         }
         OutlinedTextField(value = venue, onValueChange = { venue = it }, label = { Text("Default Venue") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
-            Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Double Round-Robin", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                    Text("Used when auto-generating fixtures", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (tournamentType == TournamentType.LEAGUE) {
+            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+                Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Double Round-Robin", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text("Used when auto-generating fixtures", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = doubleRoundRobin, onCheckedChange = { doubleRoundRobin = it })
                 }
-                Switch(checked = doubleRoundRobin, onCheckedChange = { doubleRoundRobin = it })
             }
         }
         Button(
@@ -1045,12 +1136,13 @@ private fun TournamentSettingsTab(
                 onSave(
                     tournament.copy(
                         name = name.trim(),
+                        tournamentType = tournamentType.name,
                         format = format.name,
                         totalOvers = oversText.toIntOrNull()?.coerceIn(1, 200)?.toLong() ?: format.defaultOvers.toLong(),
                         maxOversPerBowler = maxBowlerText.toIntOrNull()?.coerceIn(1, 100)?.toLong() ?: format.defaultMaxPerBowler.toLong(),
                         drsPerTeam = drsText.toIntOrNull()?.coerceIn(0, 10) ?: 2,
                         venue = venue.trim().ifBlank { "Stadium" },
-                        doubleRoundRobin = doubleRoundRobin,
+                        doubleRoundRobin = if (tournamentType == TournamentType.LEAGUE) doubleRoundRobin else false,
                         updatedAtMillis = System.currentTimeMillis()
                     )
                 )
@@ -1058,6 +1150,373 @@ private fun TournamentSettingsTab(
             modifier = Modifier.fillMaxWidth().testTag("tournament_save_settings_btn")
         ) {
             Text("Save Settings")
+        }
+    }
+}
+
+private fun knockoutSummaryText(teamCount: Int): String {
+    if (teamCount < 2) return "Add 2+ teams to build the elimination bracket"
+    var size = 2
+    while (size < teamCount) size *= 2
+    val byes = size - teamCount
+    val rounds = Integer.numberOfTrailingZeros(size)
+    val startName = when (size) {
+        2 -> "Direct Final"
+        4 -> "Semi-Finals → Final"
+        8 -> "Quarter-Finals → SF → Final"
+        else -> "Round of 16 → QF → SF → Final"
+    }
+    return if (byes > 0) "$startName ($byes auto BYE)" else "$startName • $rounds rounds"
+}
+
+@Composable
+private fun TournamentTypeSelector(
+    selected: TournamentType,
+    onSelect: (TournamentType) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        TournamentType.entries.forEach { type ->
+            val isSelected = selected == type
+            Surface(
+                onClick = { onSelect(type) },
+                shape = RoundedCornerShape(14.dp),
+                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(
+                    width = if (isSelected) 1.5.dp else 1.dp,
+                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier.weight(1f).testTag("tournament_type_${type.name}")
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(
+                            imageVector = if (type == TournamentType.KNOCKOUT) Icons.Rounded.AccountTree else Icons.Rounded.Leaderboard,
+                            contentDescription = null,
+                            tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            type.label,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        type.subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KnockoutBracketTab(
+    tournament: CricketTournament,
+    bracket: com.example.data.model.ResolvedBracket,
+    onAddTeamClick: () -> Unit,
+    onGenerateBracket: (shuffle: Boolean) -> Unit,
+    onStartFixture: (TournamentFixture) -> Unit,
+    onOpenMatch: (String) -> Unit
+) {
+    val hasStartedMatch = tournament.fixtures.any { it.matchId.isNotBlank() }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        bracket.championTeam?.let { champ ->
+            val champColor = DlsAndSeries.parseColorHexOrNull(champ.colorHex)?.let { Color(it) }
+                ?: MaterialTheme.colorScheme.primary
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = champColor.copy(alpha = 0.16f),
+                border = BorderStroke(1.5.dp, champColor.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = champColor, modifier = Modifier.size(30.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("TOURNAMENT CHAMPION", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = champColor)
+                        Text("${champ.name} (${champ.code})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        if (tournament.teams.size >= 2) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    knockoutSummaryText(tournament.teams.size),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!hasStartedMatch) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { onGenerateBracket(true) }, modifier = Modifier.testTag("ko_shuffle_btn")) {
+                            Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Shuffle")
+                        }
+                        if (tournament.fixtures.isEmpty()) {
+                            TextButton(onClick = { onGenerateBracket(false) }, modifier = Modifier.testTag("ko_generate_btn")) {
+                                Text("Build")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (tournament.teams.size < 2) {
+            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Add at least 2 teams to generate the Knockout bracket.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Button(onClick = onAddTeamClick) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Add Team")
+                    }
+                }
+            }
+        } else if (bracket.rounds.isEmpty()) {
+            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("No knockout bracket generated yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { onGenerateBracket(false) }) { Text("Generate Bracket") }
+                        OutlinedButton(onClick = { onGenerateBracket(true) }) { Text("Shuffle & Build") }
+                    }
+                }
+            }
+        } else {
+            bracket.rounds.forEach { (roundTitle, items) ->
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        roundTitle.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    items.forEach { rf ->
+                        KnockoutMatchCard(
+                            item = rf,
+                            onStart = { onStartFixture(rf.fixture) },
+                            onOpenMatch = onOpenMatch
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KnockoutMatchCard(
+    item: com.example.data.model.ResolvedBracketFixture,
+    onStart: () -> Unit,
+    onOpenMatch: (String) -> Unit
+) {
+    val fx = item.fixture
+    val lm = item.linkedMatch
+    val winnerId = item.winnerTeam?.id
+    val ready = item.teamA != null && item.teamB != null
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            1.dp,
+            if (winnerId != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "M${fx.matchNumber} • ${fx.roundLabel}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (lm != null) {
+                    OutlinedButton(onClick = { onOpenMatch(lm.id) }) {
+                        Text(if (lm.statusEnum == MatchStatus.COMPLETED) "Summary" else "Score Live", style = MaterialTheme.typography.labelSmall)
+                    }
+                } else if (ready) {
+                    Button(onClick = onStart) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Start", style = MaterialTheme.typography.labelSmall)
+                    }
+                } else {
+                    Text("Awaiting Winner", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            KnockoutTeamSlotRow(
+                team = item.teamA,
+                isWinner = winnerId != null && winnerId == item.teamA?.id,
+                isEliminated = winnerId != null && item.teamA != null && winnerId != item.teamA.id,
+                score = lm?.let { bracketTeamScore(it, item.teamA) }
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            KnockoutTeamSlotRow(
+                team = item.teamB,
+                isWinner = winnerId != null && winnerId == item.teamB?.id,
+                isEliminated = winnerId != null && item.teamB != null && winnerId != item.teamB.id,
+                score = lm?.let { bracketTeamScore(it, item.teamB) }
+            )
+
+            if (lm != null && lm.statusEnum == MatchStatus.COMPLETED && lm.resultText.isNotBlank()) {
+                Text(
+                    lm.resultText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun KnockoutTeamSlotRow(
+    team: TournamentTeam?,
+    isWinner: Boolean,
+    isEliminated: Boolean,
+    score: String?
+) {
+    val dotColor = team?.colorHex?.let { DlsAndSeries.parseColorHexOrNull(it) }?.let { Color(it) }
+        ?: MaterialTheme.colorScheme.primary.copy(alpha = if (team == null) 0.25f else 1f)
+    val contentAlpha = if (isEliminated) 0.52f else 1f
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Box(modifier = Modifier.size(10.dp).background(dotColor, CircleShape))
+            Text(
+                team?.let { "${it.name} (${it.code})" } ?: "TBD",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (isWinner) FontWeight.Bold else FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (isWinner) {
+                Icon(Icons.Rounded.CheckCircle, contentDescription = "Winner", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+            }
+        }
+        if (!score.isNullOrBlank()) {
+            Text(
+                score,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (isWinner) FontWeight.Bold else FontWeight.Normal,
+                color = if (isWinner) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+private fun bracketTeamScore(match: CricketMatch, team: TournamentTeam?): String? {
+    if (team == null) return null
+    val nm = team.name.trim().lowercase()
+    val cd = team.code.trim().lowercase()
+    val inn = listOfNotNull(match.snapshot.innings1, match.snapshot.innings2).firstOrNull {
+        it.battingTeam.trim().lowercase() == nm || it.battingCode.trim().lowercase() == cd
+    } ?: return null
+    return "${inn.runs}/${inn.wickets} (${inn.oversText})"
+}
+
+@Composable
+private fun KnockoutMatchesListTab(
+    tournament: CricketTournament,
+    bracket: com.example.data.model.ResolvedBracket,
+    onAddFixture: () -> Unit,
+    onEditFixture: (TournamentFixture) -> Unit,
+    onDeleteFixture: (String) -> Unit,
+    onStartFixture: (TournamentFixture) -> Unit,
+    onOpenMatch: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("All Matches (${tournament.fixtures.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            if (tournament.teams.size >= 2) {
+                TextButton(onClick = onAddFixture) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Add Match")
+                }
+            }
+        }
+        bracket.fixturesById.values.forEach { item ->
+            val fx = item.fixture
+            val lm = item.linkedMatch
+            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("M${fx.matchNumber} • ${fx.roundLabel}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${item.teamA?.code ?: "TBD"} vs ${item.teamB?.code ?: "TBD"}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        }
+                        if (lm != null) {
+                            OutlinedButton(onClick = { onOpenMatch(lm.id) }) {
+                                Text(if (lm.statusEnum == MatchStatus.COMPLETED) "Summary" else "Score Live")
+                            }
+                        } else if (item.teamA != null && item.teamB != null) {
+                            Button(onClick = { onStartFixture(fx) }) { Text("Start") }
+                        }
+                    }
+                    if (lm == null) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            IconButton(onClick = { onEditFixture(fx) }) {
+                                Icon(Icons.Rounded.Edit, contentDescription = "Edit fixture M${fx.matchNumber}", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { onDeleteFixture(fx.id) }) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete fixture M${fx.matchNumber}", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

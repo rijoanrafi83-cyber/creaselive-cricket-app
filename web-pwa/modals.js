@@ -3,14 +3,17 @@ import {
   MATCH_FORMATS, MATCH_PRESETS, SHOT_ZONES, PLAYER_ROLES, BATTING_STYLES, BOWLING_STYLES, MCC_RULES
 } from "./i18n.js";
 import {
-  allowedWicketTypes, makeCode, normalizeSquad, oversText, formatShareSummary,
+  allowedWicketTypes, makeCode, normalizeSquad, oversText, formatShareSummary, decodeSnapshot,
   activeInnings, runRate, extrasTotal, winProbabilityBatting, computeHeadToHead,
   TEAM_COLOR_PALETTE, computeDls, cricketOversToDecimal, availableSeriesNames, computeSeriesStandings
 } from "./engine.js";
 import {
   el, svgIcon, livePulseBadge, winProbabilityBar, renderMatchSummaryPoster, renderFullScorecardPoster, shareTextOrCopy, POSTER_THEMES
 } from "./charts.js";
-import { computeTournamentStandings, mergeRoundRobinFixtures } from "./tournaments.js";
+import {
+  TOURNAMENT_TYPES, normalizeTournamentType, generateKnockoutBracketFixtures,
+  resolveKnockoutBracket, computeTournamentStandings, mergeRoundRobinFixtures
+} from "./tournaments.js";
 
 const modalRoot = () => document.getElementById("modal-root");
 
@@ -112,8 +115,16 @@ export function openGuestSyncOfferModal({ t, guestMatchCount, onSync, onSkip }) 
   );
 }
 
+const POSTER_THEME_SWATCHES = {
+  BROADCAST_DARK: "linear-gradient(135deg, #050D14 0%, #0D2832 55%, #10B981 100%)",
+  EDITORIAL_LIGHT: "linear-gradient(135deg, #F7F9F8 0%, #DDEAE5 55%, #0F6E56 100%)",
+  TEAM_DUEL: "linear-gradient(135deg, #0EA5E9 0%, #0B1622 50%, #F59E0B 100%)",
+  ROYAL_GOLD: "linear-gradient(135deg, #1B160C 0%, #78350F 55%, #FBBF24 100%)"
+};
+const POSTER_TAGLINE_PRESETS = ["Final", "Champions!", "Match Result", "Thriller Finish", "League Match"];
+
 export function openMatchSummaryShareModal({ match, snap, t, showToast }) {
-  const opts = {
+  const defaultOpts = () => ({
     theme: "BROADCAST_DARK",
     ratio: "PORTRAIT",
     showVenueAndToss: true,
@@ -122,61 +133,163 @@ export function openMatchSummaryShareModal({ match, snap, t, showToast }) {
     showTopBowlers: true,
     showStatsStrip: true,
     customTagline: ""
-  };
+  });
+  let opts = defaultOpts();
+  let activeEditorTab = "style"; // style | sections | text
   let latest = { dataUrl: "", blob: null };
   let renderSeq = 0;
 
+  const metaLine = el("span", { className: "tiny muted" });
   const previewWrap = el("div", { className: "poster-preview-wrap" }, [
     el("div", { className: "poster-loading muted small", text: "Generating broadcast summary poster…" })
   ]);
+  const tabBar = el("div", { className: "seg-3" });
   const controlsWrap = el("div", { className: "poster-controls" });
   const taglineIn = el("input", {
     type: "text",
     className: "input",
     maxlength: 48,
-    placeholder: "Custom tagline (e.g. Weekend Cup Final)"
+    placeholder: "e.g. Weekend Cup Final"
   });
+  const countLabel = el("span", { className: "tiny muted", text: "0/48 characters" });
   let tagTimer = null;
   taglineIn.addEventListener("input", () => {
     opts.customTagline = taglineIn.value;
+    countLabel.textContent = `${taglineIn.value.length}/48 characters`;
     clearTimeout(tagTimer);
-    tagTimer = setTimeout(() => { regenerate(); }, 180);
+    tagTimer = setTimeout(() => { regenerate(); }, 160);
   });
 
   const downloadLink = el("a", {
     href: "#",
     download: `${(match.teamACode || "match")}_vs_${(match.teamBCode || "live")}.png`,
-    className: "btn btn-ghost",
-    text: "Download PNG"
+    className: "btn btn-ghost btn-sm",
+    text: "Save PNG"
   });
 
-  const renderControls = () => {
-    while (controlsWrap.firstChild) controlsWrap.removeChild(controlsWrap.firstChild);
-    controlsWrap.appendChild(el("span", { className: "field-label", text: "Theme Style" }));
-    controlsWrap.appendChild(el("div", { className: "chip-scroll" }, POSTER_THEMES.map((th) => el("button", {
-      type: "button",
-      className: opts.theme === th.id ? "chip active" : "chip",
-      text: th.label,
-      onClick: () => { opts.theme = th.id; renderControls(); regenerate(); }
-    }))));
+  const updateMeta = () => {
+    const th = POSTER_THEMES.find((x) => x.id === opts.theme)?.label || "Broadcast Dark";
+    metaLine.textContent = `${th} • ${opts.ratio === "SQUARE" ? "1080×1080 Post" : "1080×1350 Story"}`;
+  };
 
-    controlsWrap.appendChild(el("span", { className: "field-label", text: "Size & Sections" }));
-    const toggles = [
-      ["PORTRAIT", "4:5 Full", opts.ratio === "PORTRAIT", () => { opts.ratio = "PORTRAIT"; }],
-      ["SQUARE", "1:1 Square", opts.ratio === "SQUARE", () => { opts.ratio = "SQUARE"; }],
-      ["mvp", "MVP", opts.showMvp, () => { opts.showMvp = !opts.showMvp; }],
-      ["bat", "Batters", opts.showTopBatters, () => { opts.showTopBatters = !opts.showTopBatters; }],
-      ["bwl", "Bowlers", opts.showTopBowlers, () => { opts.showTopBowlers = !opts.showTopBowlers; }],
-      ["stats", "Stats", opts.showStatsStrip, () => { opts.showStatsStrip = !opts.showStatsStrip; }],
-      ["meta", "Venue/Toss", opts.showVenueAndToss, () => { opts.showVenueAndToss = !opts.showVenueAndToss; }]
-    ];
-    controlsWrap.appendChild(el("div", { className: "chip-scroll" }, toggles.map(([, label, active, act]) => el("button", {
+  const renderTabs = () => {
+    while (tabBar.firstChild) tabBar.removeChild(tabBar.firstChild);
+    [["style", "Style"], ["sections", "Sections"], ["text", "Text"]].forEach(([k, label]) => {
+      tabBar.appendChild(el("button", {
+        type: "button",
+        className: activeEditorTab === k ? "seg-opt active" : "seg-opt",
+        text: label,
+        onClick: () => { activeEditorTab = k; renderTabs(); renderControls(); }
+      }));
+    });
+  };
+
+  const renderControls = () => {
+    updateMeta();
+    while (controlsWrap.firstChild) controlsWrap.removeChild(controlsWrap.firstChild);
+
+    if (activeEditorTab === "style") {
+      controlsWrap.appendChild(el("span", { className: "field-label", text: "Theme" }));
+      controlsWrap.appendChild(el("div", { className: "poster-theme-grid" }, POSTER_THEMES.map((th) => el("button", {
+        type: "button",
+        className: opts.theme === th.id ? "poster-theme-card active" : "poster-theme-card",
+        onClick: () => { opts.theme = th.id; renderControls(); regenerate(); }
+      }, [
+        el("div", { className: "poster-swatch-bar", style: { background: POSTER_THEME_SWATCHES[th.id] || POSTER_THEME_SWATCHES.BROADCAST_DARK } }),
+        el("span", { className: "tiny bold", text: th.label })
+      ]))));
+
+      controlsWrap.appendChild(el("span", { className: "field-label", text: "Aspect Ratio" }));
+      controlsWrap.appendChild(el("div", { className: "grid-2" }, [
+        ["PORTRAIT", "4:5 Portrait", "1080×1350 • Story"],
+        ["SQUARE", "1:1 Square", "1080×1080 • Post"]
+      ].map(([id, title, sub]) => el("button", {
+        type: "button",
+        className: opts.ratio === id ? "poster-ratio-card active" : "poster-ratio-card",
+        onClick: () => { opts.ratio = id; renderControls(); regenerate(); }
+      }, [
+        el("strong", { className: "tiny", text: title }),
+        el("span", { className: "tiny", style: { opacity: "0.8" }, text: sub })
+      ]))));
+      return;
+    }
+
+    if (activeEditorTab === "sections") {
+      const isFull = opts.showVenueAndToss && opts.showMvp && opts.showTopBatters && opts.showTopBowlers && opts.showStatsStrip;
+      const isCompact = !opts.showVenueAndToss && opts.showMvp && opts.showTopBatters && opts.showTopBowlers && !opts.showStatsStrip;
+      const isMinimal = !opts.showVenueAndToss && !opts.showMvp && !opts.showTopBatters && !opts.showTopBowlers && !opts.showStatsStrip;
+      controlsWrap.appendChild(el("div", { className: "row-gap wrap", style: { gap: "6px" } }, [
+        el("button", {
+          type: "button",
+          className: isFull ? "chip active" : "chip",
+          text: "Full Card",
+          onClick: () => {
+            Object.assign(opts, { showVenueAndToss: true, showMvp: true, showTopBatters: true, showTopBowlers: true, showStatsStrip: true });
+            renderControls(); regenerate();
+          }
+        }),
+        el("button", {
+          type: "button",
+          className: isCompact ? "chip active" : "chip",
+          text: "Compact",
+          onClick: () => {
+            Object.assign(opts, { showVenueAndToss: false, showMvp: true, showTopBatters: true, showTopBowlers: true, showStatsStrip: false });
+            renderControls(); regenerate();
+          }
+        }),
+        el("button", {
+          type: "button",
+          className: isMinimal ? "chip active" : "chip",
+          text: "Score Only",
+          onClick: () => {
+            Object.assign(opts, { showVenueAndToss: false, showMvp: false, showTopBatters: false, showTopBowlers: false, showStatsStrip: false });
+            renderControls(); regenerate();
+          }
+        })
+      ]));
+
+      const rows = [
+        ["showVenueAndToss", "Venue & Toss", "Stadium name and toss summary"],
+        ["showMvp", "Player of the Match", "MVP highlight badge & points"],
+        ["showTopBatters", "Top Batters", "Leading scorers from both innings"],
+        ["showTopBowlers", "Top Bowlers", "Best bowling figures & economy"],
+        ["showStatsStrip", "Stats Strip", "Fours, sixes, run rate & extras"]
+      ];
+      rows.forEach(([key, title, sub]) => {
+        const chk = el("input", { type: "checkbox", checked: Boolean(opts[key]) });
+        chk.addEventListener("change", () => { opts[key] = chk.checked; renderControls(); regenerate(); });
+        controlsWrap.appendChild(el("label", { className: "poster-toggle-row" }, [
+          el("div", { className: "stack-0" }, [
+            el("strong", { className: "small", text: title }),
+            el("span", { className: "tiny muted", text: sub })
+          ]),
+          chk
+        ]));
+      });
+      return;
+    }
+
+    taglineIn.value = opts.customTagline;
+    countLabel.textContent = `${(opts.customTagline || "").length}/48 characters`;
+    controlsWrap.appendChild(field("Custom Tagline", taglineIn));
+    controlsWrap.appendChild(el("div", { className: "row-between" }, [
+      countLabel,
+      opts.customTagline
+        ? el("button", {
+            type: "button",
+            className: "btn btn-sm btn-ghost",
+            text: "Clear",
+            onClick: () => { opts.customTagline = ""; taglineIn.value = ""; renderControls(); regenerate(); }
+          })
+        : null
+    ]));
+    controlsWrap.appendChild(el("span", { className: "field-label", text: "Quick Presets" }));
+    controlsWrap.appendChild(el("div", { className: "chip-scroll" }, POSTER_TAGLINE_PRESETS.map((p) => el("button", {
       type: "button",
-      className: active ? "chip active" : "chip",
-      text: label,
-      onClick: () => { act(); renderControls(); regenerate(); }
+      className: opts.customTagline === p ? "chip active" : "chip",
+      text: p,
+      onClick: () => { opts.customTagline = p; taglineIn.value = p; renderControls(); regenerate(); }
     }))));
-    controlsWrap.appendChild(taglineIn);
   };
 
   const regenerate = async () => {
@@ -195,51 +308,64 @@ export function openMatchSummaryShareModal({ match, snap, t, showToast }) {
     }
   };
 
-  const actionsRow = el("div", { className: "row-gap wrap", style: { justifyContent: "center" } }, [
-    downloadLink,
-    el("button", { type: "button", className: "btn btn-tonal", text: "Full Scorecard PNG", onClick: async () => {
-      try {
-        const full = await renderFullScorecardPoster(match, snap);
-        if (full.blob && navigator.canShare) {
-          const f = new File([full.blob], "creaselive-full-scorecard.png", { type: "image/png" });
-          if (navigator.canShare({ files: [f] })) {
-            await navigator.share({ files: [f], title: `${match.title} Scorecard` });
-            return;
-          }
-        }
-        const a = document.createElement("a");
-        a.href = full.dataUrl;
-        a.download = `${(match.teamACode || "match")}_scorecard.png`;
-        a.click();
-        showToast("Full scorecard saved");
-      } catch (_) {
-        showToast("Could not export scorecard");
-      }
-    }}),
-    el("button", { type: "button", className: "btn btn-primary", text: t.share || "Share Poster", onClick: async () => {
-      if (latest.blob && navigator.canShare) {
-        const file = new File([latest.blob], "creaselive-summary.png", { type: "image/png" });
-        if (navigator.canShare({ files: [file] })) {
-          try {
-            await navigator.share({ files: [file], title: match.title, text: formatShareSummary(match) });
-            return;
-          } catch (_) { /* fall through */ }
-        }
-      }
-      const r = await shareTextOrCopy(match.title, formatShareSummary(match));
-      showToast(r === "copied" ? "Summary copied" : "Shared");
-    }})
+  const topMeta = el("div", { className: "row-between" }, [
+    metaLine,
+    el("button", {
+      type: "button",
+      className: "btn btn-sm btn-ghost",
+      text: "Reset",
+      onClick: () => { opts = defaultOpts(); renderControls(); regenerate(); }
+    })
   ]);
 
-  const body = el("div", { className: "stack-sm" }, [previewWrap, controlsWrap, actionsRow]);
+  const body = el("div", { className: "stack-sm" }, [topMeta, previewWrap, tabBar, controlsWrap]);
   const footer = [
-    el("button", { type: "button", className: "btn btn-ghost", text: "Copy Text", onClick: async () => {
-      const r = await shareTextOrCopy(match.title, formatShareSummary(match));
-      showToast(r === "copied" ? "Match summary copied" : "Shared");
-    }}),
-    el("button", { type: "button", className: "btn btn-ghost", text: t.close, onClick: closeModal })
+    el("button", {
+      type: "button",
+      className: "btn btn-ghost btn-sm",
+      text: "Full PNG",
+      onClick: async () => {
+        try {
+          const full = await renderFullScorecardPoster(match, snap);
+          if (full.blob && navigator.canShare) {
+            const f = new File([full.blob], "creaselive-full-scorecard.png", { type: "image/png" });
+            if (navigator.canShare({ files: [f] })) {
+              await navigator.share({ files: [f], title: `${match.title} Scorecard` });
+              return;
+            }
+          }
+          const a = document.createElement("a");
+          a.href = full.dataUrl;
+          a.download = `${(match.teamACode || "match")}_scorecard.png`;
+          a.click();
+          showToast("Full scorecard saved");
+        } catch (_) {
+          showToast("Could not export scorecard");
+        }
+      }
+    }),
+    downloadLink,
+    el("button", {
+      type: "button",
+      className: "btn btn-primary btn-sm",
+      text: t.share || "Share",
+      onClick: async () => {
+        if (latest.blob && navigator.canShare) {
+          const file = new File([latest.blob], "creaselive-summary.png", { type: "image/png" });
+          if (navigator.canShare({ files: [file] })) {
+            try {
+              await navigator.share({ files: [file], title: match.title, text: formatShareSummary(match) });
+              return;
+            } catch (_) { /* fall through */ }
+          }
+        }
+        const r = await shareTextOrCopy(match.title, formatShareSummary(match));
+        showToast(r === "copied" ? "Summary copied" : "Shared");
+      }
+    })
   ];
   openModal(t.sharePoster || "Match Summary Poster", body, footer, true);
+  renderTabs();
   renderControls();
   regenerate();
 }
@@ -2231,9 +2357,38 @@ export function openEditDeliveryModal({ ball, t, onSave }) {
   ]);
 }
 
+function knockoutSummaryText(teamCount) {
+  if (teamCount < 2) return "Add 2+ teams to build the elimination bracket";
+  let size = 2;
+  while (size < teamCount) size *= 2;
+  const byes = size - teamCount;
+  const rounds = Math.round(Math.log2(size));
+  const startName = size === 2
+    ? "Direct Final"
+    : size === 4
+      ? "Semi-Finals → Final"
+      : size === 8
+        ? "Quarter-Finals → SF → Final"
+        : "Round of 16 → QF → SF → Final";
+  return byes > 0 ? `${startName} (${byes} auto BYE)` : `${startName} • ${rounds} rounds`;
+}
+
+function buildTournamentTypeSelector(selected, onSelect) {
+  return el("div", { className: "tn-type-grid" }, TOURNAMENT_TYPES.map((tp) => el("button", {
+    type: "button",
+    className: selected === tp.id ? "tn-type-card active" : "tn-type-card",
+    onClick: () => onSelect(tp.id)
+  }, [
+    el("strong", { className: "small", text: tp.label }),
+    el("span", { className: "tiny", style: { opacity: "0.85" }, text: tp.subtitle })
+  ])));
+}
+
 export function openCreateTournamentModal({ onCreate }) {
+  let tournamentType = "LEAGUE";
   let format = "T20I";
   let doubleRoundRobin = false;
+  let shuffleKnockout = false;
   const nameIn = el("input", { type: "text", className: "input", placeholder: "e.g. Dhaka Premier Cup 2026" });
   const oversIn = el("input", { type: "number", className: "input mono", min: "1", max: "200", value: "20" });
   const maxBwlIn = el("input", { type: "number", className: "input mono", min: "1", max: "100", value: "4" });
@@ -2249,11 +2404,45 @@ export function openCreateTournamentModal({ onCreate }) {
     playersText: ""
   }));
 
+  const typeWrap = el("div");
+  const modeRuleWrap = el("div");
   const fmtWrap = el("div", { className: "row-gap wrap" });
   const countWrap = el("div", { className: "chip-scroll" });
   const teamsWrap = el("div", { className: "stack-sm" });
   const rrToggle = el("input", { type: "checkbox", checked: false });
   rrToggle.addEventListener("change", () => { doubleRoundRobin = rrToggle.checked; });
+  const shuffleToggle = el("input", { type: "checkbox", checked: false });
+  shuffleToggle.addEventListener("change", () => { shuffleKnockout = shuffleToggle.checked; });
+
+  const renderModeRule = () => {
+    while (modeRuleWrap.firstChild) modeRuleWrap.removeChild(modeRuleWrap.firstChild);
+    if (tournamentType === "LEAGUE") {
+      modeRuleWrap.appendChild(el("label", { className: "row-between tn-toggle-row" }, [
+        el("div", { className: "stack-0" }, [
+          el("span", { className: "dls-stepper-label", text: "Double Round-Robin" }),
+          el("span", { className: "tiny muted", text: "Each team plays every other team twice" })
+        ]),
+        rrToggle
+      ]));
+    } else {
+      modeRuleWrap.appendChild(el("label", { className: "row-between tn-toggle-row" }, [
+        el("div", { className: "stack-0" }, [
+          el("span", { className: "dls-stepper-label", text: "Shuffle Bracket Seed" }),
+          el("span", { className: "tiny muted", text: knockoutSummaryText(drafts.length) })
+        ]),
+        shuffleToggle
+      ]));
+    }
+  };
+
+  const renderType = () => {
+    while (typeWrap.firstChild) typeWrap.removeChild(typeWrap.firstChild);
+    typeWrap.appendChild(buildTournamentTypeSelector(tournamentType, (next) => {
+      tournamentType = next;
+      renderType();
+      renderModeRule();
+    }));
+  };
 
   const setTeamCount = (target) => {
     const safe = Math.max(0, Math.min(16, target));
@@ -2270,6 +2459,7 @@ export function openCreateTournamentModal({ onCreate }) {
     while (drafts.length > safe) drafts.pop();
     renderCounts();
     renderTeams();
+    renderModeRule();
   };
 
   const renderFmt = () => {
@@ -2353,6 +2543,8 @@ export function openCreateTournamentModal({ onCreate }) {
     });
   };
 
+  renderType();
+  renderModeRule();
   renderFmt();
   renderCounts();
   renderTeams();
@@ -2361,9 +2553,13 @@ export function openCreateTournamentModal({ onCreate }) {
     el("p", {
       className: "tiny muted",
       style: { margin: 0 },
-      text: "Set up everything now or create it first and add teams, players, and matches anytime later."
+      text: "Choose Points Table (League) or Knockout (Bracket). Add teams now or later."
     }),
     field("Tournament Name *", nameIn),
+    el("div", { className: "stack-xs" }, [
+      el("span", { className: "field-label", text: "Tournament System" }),
+      typeWrap
+    ]),
     formSection("Format & Rules", [
       fmtWrap,
       el("div", { className: "grid-3" }, [
@@ -2372,13 +2568,7 @@ export function openCreateTournamentModal({ onCreate }) {
         field("DRS", drsIn)
       ]),
       field("Default Venue (optional)", venueIn),
-      el("label", { className: "row-between tn-toggle-row" }, [
-        el("div", { className: "stack-0" }, [
-          el("span", { className: "dls-stepper-label", text: "Double Round-Robin" }),
-          el("span", { className: "tiny muted", text: "Each team plays every other team twice" })
-        ]),
-        rrToggle
-      ])
+      modeRuleWrap
     ]),
     formSection("Teams & Players (Optional Now)", [
       el("div", { className: "row-between", style: { gap: "8px" } }, [
@@ -2424,6 +2614,8 @@ export function openCreateTournamentModal({ onCreate }) {
         closeModal();
         onCreate?.({
           name: cleanName,
+          tournamentType,
+          shuffleKnockout,
           format,
           totalOvers: Math.max(1, Math.min(200, Math.floor(Number(oversIn.value || 20)))),
           maxOversPerBowler: Math.max(1, Math.min(100, Math.floor(Number(maxBwlIn.value || 4)))),
@@ -2565,9 +2757,153 @@ export function openTournamentHubModal({
     ]);
   };
 
+  const bracketScoreForTeam = (match, team) => {
+    if (!match || !team) return "";
+    const snap = decodeSnapshot(match.snapshotJson);
+    const nm = String(team.name || "").trim().toLowerCase();
+    const cd = String(team.code || "").trim().toLowerCase();
+    const inn = [snap?.innings1, snap?.innings2].filter(Boolean).find((x) =>
+      String(x.bt || "").trim().toLowerCase() === nm || String(x.bc || "").trim().toLowerCase() === cd
+    );
+    return inn ? `${inn.r || 0}/${inn.w || 0} (${oversText(inn.lb || 0)})` : "";
+  };
+
   const renderContent = () => {
     while (content.firstChild) content.removeChild(content.firstChild);
+    const isKo = normalizeTournamentType(current.tournamentType) === "KNOCKOUT";
     const standings = computeTournamentStandings(current, allMatches);
+    const bracket = isKo ? resolveKnockoutBracket(current, allMatches) : null;
+
+    if (activeTab === "fixtures" && isKo && bracket) {
+      // Knockout Bracket View
+      const hasStarted = (current.fixtures || []).some((f) => Boolean(f.matchId));
+      if (bracket.championTeam) {
+        content.appendChild(el("div", { className: "ko-champ-banner" }, [
+          svgIcon("trophy", 28),
+          el("div", { className: "stack-0" }, [
+            el("span", { className: "tiny bold", text: "TOURNAMENT CHAMPION" }),
+            el("strong", { text: `${bracket.championTeam.name} (${bracket.championTeam.code})` })
+          ])
+        ]));
+      }
+      if ((current.teams || []).length >= 2) {
+        content.appendChild(el("div", { className: "row-between", style: { gap: "6px", flexWrap: "wrap" } }, [
+          el("span", { className: "tiny muted", text: knockoutSummaryText((current.teams || []).length) }),
+          !hasStarted
+            ? el("div", { className: "row-gap", style: { gap: "6px" } }, [
+                el("button", {
+                  type: "button",
+                  className: "btn btn-sm btn-ghost",
+                  text: "Shuffle",
+                  onClick: async () => {
+                    current = { ...current, fixtures: generateKnockoutBracketFixtures(current.teams, true) };
+                    await onSaveTournament?.(current);
+                    renderContent();
+                  }
+                }),
+                !(current.fixtures || []).length
+                  ? el("button", {
+                      type: "button",
+                      className: "btn btn-sm btn-primary",
+                      text: "Build Bracket",
+                      onClick: async () => {
+                        current = { ...current, fixtures: generateKnockoutBracketFixtures(current.teams, false) };
+                        await onSaveTournament?.(current);
+                        renderContent();
+                      }
+                    })
+                  : null
+              ])
+            : null
+        ]));
+      }
+
+      if ((current.teams || []).length < 2) {
+        content.appendChild(el("div", { className: "tn-team-card stack-sm" }, [
+          el("span", { className: "small muted", text: "Add at least 2 teams to generate the Knockout bracket." }),
+          el("button", { type: "button", className: "btn btn-sm btn-primary", text: "+ Add Team", onClick: () => openTeamEditor(null) })
+        ]));
+      } else if (!bracket.rounds.length) {
+        content.appendChild(el("div", { className: "tn-team-card stack-sm" }, [
+          el("span", { className: "small muted", text: "No knockout bracket generated yet." }),
+          el("div", { className: "row-gap wrap" }, [
+            el("button", {
+              type: "button",
+              className: "btn btn-sm btn-primary",
+              text: "Generate Bracket",
+              onClick: async () => {
+                current = { ...current, fixtures: generateKnockoutBracketFixtures(current.teams, false) };
+                await onSaveTournament?.(current);
+                renderContent();
+              }
+            }),
+            el("button", {
+              type: "button",
+              className: "btn btn-sm btn-tonal",
+              text: "Shuffle & Build",
+              onClick: async () => {
+                current = { ...current, fixtures: generateKnockoutBracketFixtures(current.teams, true) };
+                await onSaveTournament?.(current);
+                renderContent();
+              }
+            })
+          ])
+        ]));
+      } else {
+        bracket.rounds.forEach(([roundTitle, items]) => {
+          content.appendChild(el("div", { className: "ko-round-label", text: roundTitle }));
+          items.forEach((item) => {
+            const fx = item.fixture;
+            const lm = item.linkedMatch;
+            const winId = item.winnerTeam?.id;
+            const ready = Boolean(item.teamA && item.teamB);
+            const slotRow = (team) => {
+              const isW = Boolean(winId && team && winId === team.id);
+              const isOut = Boolean(winId && team && winId !== team.id);
+              const sc = lm ? bracketScoreForTeam(lm, team) : "";
+              return el("div", { className: isOut ? "ko-slot-row eliminated" : "ko-slot-row" }, [
+                el("div", { className: "row-gap", style: { gap: "8px", minWidth: 0, flex: "1" } }, [
+                  el("span", { className: "team-dot", style: { background: team?.colorHex || (team ? "var(--primary)" : "var(--outline)") } }),
+                  el("span", {
+                    className: isW ? "small bold accent-text" : "small",
+                    style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+                    text: team ? `${team.name} (${team.code})${isW ? " ✓" : ""}` : "TBD"
+                  })
+                ]),
+                sc ? el("span", { className: isW ? "tiny mono bold accent-text" : "tiny mono muted", text: sc }) : null
+              ]);
+            };
+            content.appendChild(el("div", { className: winId ? "ko-match-card decided" : "ko-match-card" }, [
+              el("div", { className: "row-between", style: { gap: "8px" } }, [
+                el("span", { className: "tiny muted bold", text: `M${fx.matchNumber} • ${fx.roundLabel}` }),
+                lm
+                  ? el("button", {
+                      type: "button",
+                      className: "btn btn-sm btn-tonal",
+                      text: lm.status === "COMPLETED" ? "Summary" : "Score Live",
+                      onClick: () => { closeModal(); onOpenMatch?.(lm.id); }
+                    })
+                  : (ready
+                      ? el("button", {
+                          type: "button",
+                          className: "btn btn-sm btn-primary",
+                          text: "Start",
+                          onClick: () => { closeModal(); onStartFixture?.(current, fx); }
+                        })
+                      : el("span", { className: "tiny muted", text: "Awaiting Winner" }))
+              ]),
+              slotRow(item.teamA),
+              el("div", { className: "ko-slot-divider" }),
+              slotRow(item.teamB),
+              lm && lm.status === "COMPLETED" && lm.resultText
+                ? el("span", { className: "tiny accent-text", text: lm.resultText })
+                : null
+            ]));
+          });
+        });
+      }
+      return;
+    }
 
     if (activeTab === "fixtures") {
       content.appendChild(el("div", { className: "row-between", style: { gap: "6px", flexWrap: "wrap" } }, [
@@ -2648,6 +2984,55 @@ export function openTournamentHubModal({
                   onClick: () => { closeModal(); onStartFixture?.(current, fx); }
                 })
                 : null)
+          ]),
+          !lm
+            ? el("div", { className: "row-gap", style: { justifyContent: "flex-end", gap: "4px" } }, [
+                el("button", { type: "button", className: "btn btn-sm btn-ghost", text: "Edit", onClick: () => openFixtureEditor(fx) }),
+                el("button", {
+                  type: "button",
+                  className: "btn btn-sm btn-ghost danger-text",
+                  text: "Remove",
+                  onClick: async () => {
+                    current = { ...current, fixtures: (current.fixtures || []).filter((x) => x.id !== fx.id) };
+                    await onSaveTournament?.(current);
+                    renderContent();
+                  }
+                })
+              ])
+            : null
+        ]));
+      });
+    } else if (activeTab === "points" && isKo && bracket) {
+      content.appendChild(el("div", { className: "row-between" }, [
+        el("span", { className: "tiny muted bold", text: `ALL MATCHES (${bracket.totalMatches})` }),
+        (current.teams || []).length >= 2
+          ? el("button", { type: "button", className: "btn btn-sm btn-tonal", text: "+ Add Match", onClick: () => openFixtureEditor(null) })
+          : null
+      ]));
+      [...bracket.fixturesById.values()].forEach((item) => {
+        const fx = item.fixture;
+        const lm = item.linkedMatch;
+        content.appendChild(el("div", { className: "tn-fixture-card", style: { flexDirection: "column", alignItems: "stretch" } }, [
+          el("div", { className: "row-between", style: { gap: "10px" } }, [
+            el("div", { className: "stack-0", style: { flex: "1", minWidth: 0 } }, [
+              el("span", { className: "tiny muted", text: `M${fx.matchNumber} • ${fx.roundLabel}` }),
+              el("strong", { text: `${item.teamA?.code || "TBD"} vs ${item.teamB?.code || "TBD"}` })
+            ]),
+            lm
+              ? el("button", {
+                  type: "button",
+                  className: "btn btn-sm btn-tonal",
+                  text: lm.status === "COMPLETED" ? "Summary" : "Score Live",
+                  onClick: () => { closeModal(); onOpenMatch?.(lm.id); }
+                })
+              : (item.teamA && item.teamB
+                  ? el("button", {
+                      type: "button",
+                      className: "btn btn-sm btn-primary",
+                      text: "Start",
+                      onClick: () => { closeModal(); onStartFixture?.(current, fx); }
+                    })
+                  : null)
           ]),
           !lm
             ? el("div", { className: "row-gap", style: { justifyContent: "flex-end", gap: "4px" } }, [
@@ -2771,6 +3156,7 @@ export function openTournamentHubModal({
       });
     } else {
       // Live Settings Tab
+      let tType = normalizeTournamentType(current.tournamentType);
       let fmt = current.format || "T20I";
       let dbl = Boolean(current.doubleRoundRobin);
       const nameIn = el("input", { type: "text", className: "input", value: current.name || "" });
@@ -2780,6 +3166,24 @@ export function openTournamentHubModal({
       const venueIn = el("input", { type: "text", className: "input", value: current.venue || "" });
       const rrChk = el("input", { type: "checkbox", checked: dbl });
       rrChk.addEventListener("change", () => { dbl = rrChk.checked; });
+      const typeBox = el("div");
+      const rrWrap = el("div");
+      const drawType = () => {
+        while (typeBox.firstChild) typeBox.removeChild(typeBox.firstChild);
+        typeBox.appendChild(buildTournamentTypeSelector(tType, (next) => { tType = next; drawType(); drawRr(); }));
+      };
+      const drawRr = () => {
+        while (rrWrap.firstChild) rrWrap.removeChild(rrWrap.firstChild);
+        if (tType === "LEAGUE") {
+          rrWrap.appendChild(el("label", { className: "row-between tn-toggle-row" }, [
+            el("div", { className: "stack-0" }, [
+              el("span", { className: "dls-stepper-label", text: "Double Round-Robin" }),
+              el("span", { className: "tiny muted", text: "Used when auto-generating fixtures" })
+            ]),
+            rrChk
+          ]));
+        }
+      };
       const fmtRow = el("div", { className: "row-gap wrap" });
       const drawFmt = () => {
         while (fmtRow.firstChild) fmtRow.removeChild(fmtRow.firstChild);
@@ -2792,20 +3196,17 @@ export function openTournamentHubModal({
           }));
         });
       };
+      drawType();
+      drawRr();
       drawFmt();
 
       content.appendChild(el("div", { className: "match-form" }, [
         field("Tournament Name *", nameIn),
+        el("div", { className: "stack-xs" }, [el("span", { className: "field-label", text: "Tournament System" }), typeBox]),
         el("div", { className: "stack-xs" }, [el("span", { className: "field-label", text: "Format" }), fmtRow]),
         el("div", { className: "grid-3" }, [field("Overs", oversIn), field("Max/Bowler", maxBwlIn), field("DRS", drsIn)]),
         field("Default Venue", venueIn),
-        el("label", { className: "row-between tn-toggle-row" }, [
-          el("div", { className: "stack-0" }, [
-            el("span", { className: "dls-stepper-label", text: "Double Round-Robin" }),
-            el("span", { className: "tiny muted", text: "Used when auto-generating fixtures" })
-          ]),
-          rrChk
-        ]),
+        rrWrap,
         el("button", {
           type: "button",
           className: "btn btn-primary",
@@ -2816,12 +3217,13 @@ export function openTournamentHubModal({
             current = {
               ...current,
               name: nm,
+              tournamentType: tType,
               format: fmt,
               totalOvers: Math.max(1, Math.min(200, Math.floor(Number(oversIn.value || 20)))),
               maxOversPerBowler: Math.max(1, Math.min(100, Math.floor(Number(maxBwlIn.value || 4)))),
               drsPerTeam: Math.max(0, Math.min(10, Math.floor(Number(drsIn.value || 2)))),
               venue: venueIn.value.trim() || "Stadium",
-              doubleRoundRobin: dbl
+              doubleRoundRobin: tType === "LEAGUE" ? dbl : false
             };
             await onSaveTournament?.(current);
             reopenHub("settings");
@@ -2833,7 +3235,11 @@ export function openTournamentHubModal({
 
   const renderTabs = () => {
     while (tabBar.firstChild) tabBar.removeChild(tabBar.firstChild);
-    [["fixtures", "Fixtures"], ["points", "Points"], ["teams", "Teams"], ["settings", "Settings"]].forEach(([k, label]) => {
+    const isKo = normalizeTournamentType(current.tournamentType) === "KNOCKOUT";
+    const tabs = isKo
+      ? [["fixtures", "Bracket"], ["points", "Matches"], ["teams", "Teams"], ["settings", "Settings"]]
+      : [["fixtures", "Fixtures"], ["points", "Points"], ["teams", "Teams"], ["settings", "Settings"]];
+    tabs.forEach(([k, label]) => {
       tabBar.appendChild(el("button", {
         type: "button",
         className: activeTab === k ? "seg-opt active" : "seg-opt",
@@ -2846,10 +3252,11 @@ export function openTournamentHubModal({
   renderTabs();
   renderContent();
 
+  const typeLabel = normalizeTournamentType(current.tournamentType) === "KNOCKOUT" ? "Knockout" : "Points Table";
   const body = el("div", { className: "stack-sm" }, [
     el("span", {
       className: "tiny muted",
-      text: `${current.format} • ${current.totalOvers} ov • ${(current.teams || []).length} teams • ${current.venue || "Stadium"}`
+      text: `${typeLabel} • ${current.format} • ${current.totalOvers} ov • ${(current.teams || []).length} teams • ${current.venue || "Stadium"}`
     }),
     tabBar,
     content

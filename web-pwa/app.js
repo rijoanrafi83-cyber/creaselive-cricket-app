@@ -38,7 +38,8 @@ import {
   openCreateTournamentModal, openTournamentHubModal, openStartFixtureModal
 } from "./modals.js";
 import {
-  generateRoundRobinFixtures, computeTournamentStandings,
+  generateRoundRobinFixtures, generateKnockoutBracketFixtures, resolveKnockoutBracket,
+  normalizeTournamentType, computeTournamentStandings,
   subscribeTournaments, saveTournamentRecord, deleteTournamentRecord
 } from "./tournaments.js";
 
@@ -375,27 +376,34 @@ async function performCreateMatch(form) {
 async function handleCreateTournament(form) {
   const uid = state.isGuest ? "guest" : state.user?.uid;
   if (!uid) return;
-  const fixtures = generateRoundRobinFixtures(form.teams, form.doubleRoundRobin);
+  const tournamentType = normalizeTournamentType(form.tournamentType);
+  const fixtures = (form.teams || []).length >= 2
+    ? (tournamentType === "KNOCKOUT"
+        ? generateKnockoutBracketFixtures(form.teams, Boolean(form.shuffleKnockout))
+        : generateRoundRobinFixtures(form.teams, form.doubleRoundRobin))
+    : [];
   const tn = {
     id: `tn_${Date.now().toString(36)}`,
     userId: uid,
     name: form.name,
     format: form.format,
+    tournamentType,
     totalOvers: form.totalOvers,
     maxOversPerBowler: form.maxOversPerBowler,
     venue: form.venue,
     drsPerTeam: form.drsPerTeam,
-    doubleRoundRobin: form.doubleRoundRobin,
+    doubleRoundRobin: tournamentType === "LEAGUE" ? Boolean(form.doubleRoundRobin) : false,
     teams: form.teams,
     fixtures
   };
   try {
     const localList = await saveTournamentRecord(db, uid, state.isGuest, tn);
     if (localList) state.tournaments = localList;
+    const label = tournamentType === "KNOCKOUT" ? "Knockout" : "Points Table";
     showToast(
       fixtures.length > 0
-        ? `Tournament "${tn.name}" created with ${fixtures.length} fixtures!`
-        : `Tournament "${tn.name}" created — add teams & matches anytime.`
+        ? `${label} "${tn.name}" created with ${fixtures.length} matches!`
+        : `${label} "${tn.name}" created — add teams & matches anytime.`
     );
   } catch (err) {
     showToast(err.message || "Could not create tournament");
@@ -1018,7 +1026,14 @@ function renderMatchesTab() {
     root.appendChild(el("div", { className: "stack-xs" }, [
       el("h3", { className: "section-heading", text: `Tournaments (${state.tournaments.length})` }),
       ...state.tournaments.map((tn) => {
+        const isKo = normalizeTournamentType(tn.tournamentType) === "KNOCKOUT";
         const st = computeTournamentStandings(tn, state.matches);
+        const br = isKo ? resolveKnockoutBracket(tn, state.matches) : null;
+        const doneCount = br ? br.completedMatches : st.completedMatches;
+        const totalCount = br ? br.totalMatches : st.totalMatches;
+        const subText = br?.championTeam
+          ? `Champion: ${br.championTeam.name} • ${doneCount}/${totalCount} done`
+          : `${tn.format} • ${tn.totalOvers} ov • ${(tn.teams || []).length} teams • ${doneCount}/${totalCount} done`;
         return el("button", {
           type: "button",
           className: "tn-card",
@@ -1042,8 +1057,11 @@ function renderMatchesTab() {
         }, [
           el("div", { className: "tn-card-icon" }, [svgIcon("trophy", 18)]),
           el("div", { className: "stack-0", style: { flex: "1", textAlign: "start", minWidth: 0 } }, [
-            el("strong", { text: tn.name }),
-            el("span", { className: "tiny muted", text: `${tn.format} • ${tn.totalOvers} ov • ${(tn.teams || []).length} teams • ${st.completedMatches}/${st.totalMatches} done` })
+            el("div", { className: "row-gap", style: { gap: "6px", flexWrap: "nowrap" } }, [
+              el("strong", { text: tn.name, style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }),
+              el("span", { className: isKo ? "tn-type-badge ko" : "tn-type-badge", text: isKo ? "Knockout" : "Points Table" })
+            ]),
+            el("span", { className: br?.championTeam ? "tiny accent-text" : "tiny muted", text: subText })
           ]),
           el("span", { className: "tiny bold accent-text", text: "Open" })
         ]);

@@ -111,7 +111,9 @@ fun MatchesScreen(
         venue: String,
         drsPerTeam: Int,
         doubleRoundRobin: Boolean,
-        teams: List<com.example.data.model.TournamentTeam>
+        teams: List<com.example.data.model.TournamentTeam>,
+        tournamentType: com.example.data.model.TournamentType,
+        shuffleKnockout: Boolean
     ) -> Unit,
     onSaveTournament: (com.example.data.model.CricketTournament) -> Unit,
     onDeleteTournament: (String) -> Unit,
@@ -381,6 +383,12 @@ fun MatchesScreen(
                     }
                     allTournaments.forEach { tn ->
                         val st = com.example.data.model.TournamentCodec.computeStandings(tn, allSuccessMatches)
+                        val bracket = if (tn.isKnockout) {
+                            com.example.data.model.TournamentCodec.resolveKnockoutBracket(tn, allSuccessMatches)
+                        } else null
+                        val doneCount = bracket?.completedMatches ?: st.completedMatches
+                        val totalCount = bracket?.totalMatches ?: st.totalMatches
+                        val typeLabel = if (tn.isKnockout) "Knockout" else "Points Table"
                         Surface(
                             onClick = { activeTournamentId = tn.id },
                             shape = RoundedCornerShape(16.dp),
@@ -411,18 +419,42 @@ fun MatchesScreen(
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
-                                    Column {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                tn.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = if (tn.isKnockout) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.secondaryContainer
+                                            ) {
+                                                Text(
+                                                    typeLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (tn.isKnockout) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
                                         Text(
-                                            tn.name,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
+                                            if (bracket?.championTeam != null) {
+                                                "Champion: ${bracket.championTeam.name} • $doneCount/$totalCount done"
+                                            } else {
+                                                "${tn.formatEnum.label} • ${tn.totalOvers} ov • ${tn.teams.size} teams • $doneCount/$totalCount done"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (bracket?.championTeam != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            "${tn.formatEnum.label} • ${tn.totalOvers} ov • ${tn.teams.size} teams • ${st.completedMatches}/${st.totalMatches} done",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -648,9 +680,9 @@ fun MatchesScreen(
     if (showCreateTournamentDialog) {
         com.example.ui.components.CreateTournamentDialog(
             onDismiss = { showCreateTournamentDialog = false },
-            onCreate = { name, format, overs, maxB, venue, drs, doubleRR, teams ->
+            onCreate = { name, format, overs, maxB, venue, drs, doubleRR, teams, tournamentType, shuffleKo ->
                 showCreateTournamentDialog = false
-                onCreateTournament(name, format, overs, maxB, venue, drs, doubleRR, teams)
+                onCreateTournament(name, format, overs, maxB, venue, drs, doubleRR, teams, tournamentType, shuffleKo)
             }
         )
     }

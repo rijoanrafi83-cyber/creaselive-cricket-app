@@ -23,6 +23,7 @@ import com.example.data.model.TossDecision
 import com.example.data.model.TournamentCodec
 import com.example.data.model.TournamentFixture
 import com.example.data.model.TournamentTeam
+import com.example.data.model.TournamentType
 import com.example.data.model.UserProfile
 import com.example.domain.CricketEngine
 import com.example.ui.localization.AppLanguage
@@ -336,7 +337,9 @@ class CricketViewModel(
         venue: String,
         drsPerTeam: Int,
         doubleRoundRobin: Boolean,
-        teams: List<TournamentTeam>
+        teams: List<TournamentTeam>,
+        tournamentType: TournamentType = TournamentType.LEAGUE,
+        shuffleKnockout: Boolean = false
     ) {
         val cleanName = name.trim()
         val validTeams = teams.filter { it.name.isNotBlank() }
@@ -347,7 +350,12 @@ class CricketViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             val fixtures = if (validTeams.size >= 2) {
-                TournamentCodec.generateRoundRobinFixtures(validTeams, doubleRoundRobin)
+                TournamentCodec.generateInitialFixtures(
+                    tournamentType = tournamentType,
+                    teams = validTeams,
+                    doubleRoundRobin = doubleRoundRobin,
+                    shuffleKnockout = shuffleKnockout
+                )
             } else {
                 emptyList()
             }
@@ -359,7 +367,8 @@ class CricketViewModel(
                 maxOversPerBowler = if (format == MatchFormat.TEST) 0L else maxOversPerBowler.coerceIn(1, 100).toLong(),
                 venue = venue.trim().ifBlank { "Stadium" },
                 drsPerTeam = drsPerTeam.coerceIn(0, 10),
-                doubleRoundRobin = doubleRoundRobin,
+                doubleRoundRobin = if (tournamentType == TournamentType.LEAGUE) doubleRoundRobin else false,
+                tournamentType = tournamentType.name,
                 teams = validTeams,
                 fixtures = fixtures,
                 updatedAtMillis = System.currentTimeMillis()
@@ -367,10 +376,11 @@ class CricketViewModel(
             val res = repository.saveTournament(tournament)
             _isBusy.value = false
             res.onSuccess {
+                val typeTag = if (tournamentType == TournamentType.KNOCKOUT) "knockout matches" else "fixtures"
                 val msg = if (fixtures.isNotEmpty()) {
-                    "Tournament \"$cleanName\" created with ${fixtures.size} fixtures!"
+                    "${tournamentType.label} \"$cleanName\" created with ${fixtures.size} $typeTag!"
                 } else {
-                    "Tournament \"$cleanName\" created — add teams & matches anytime."
+                    "${tournamentType.label} \"$cleanName\" created — add teams & matches anytime."
                 }
                 emitToast(msg)
             }.onFailure { e ->
@@ -463,7 +473,11 @@ class CricketViewModel(
             )
             result.onSuccess { matchId ->
                 val updatedFixtures = tournament.fixtures.map {
-                    if (it.id == fixture.id) it.copy(matchId = matchId) else it
+                    if (it.id == fixture.id) it.copy(
+                        teamAId = fixture.teamAId.ifBlank { it.teamAId },
+                        teamBId = fixture.teamBId.ifBlank { it.teamBId },
+                        matchId = matchId
+                    ) else it
                 }
                 repository.saveTournament(tournament.copy(fixtures = updatedFixtures, updatedAtMillis = System.currentTimeMillis()))
                 lastCommittedOverride = null
