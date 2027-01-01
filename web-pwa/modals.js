@@ -25,6 +25,7 @@ export function closeModal() {
   if (!root) return;
   root.classList.add("hidden");
   while (root.firstChild) root.removeChild(root.firstChild);
+  window.dispatchEvent(new CustomEvent("creaslive:modal-closed"));
 }
 
 export function openModal(title, bodyNode, footerNodes = [], wide = false) {

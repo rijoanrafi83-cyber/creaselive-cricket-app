@@ -236,7 +236,7 @@ function subscribeBallsForActive() {
   if (!uid) return;
   unsubBalls = subscribeBalls(db, uid, state.isGuest, state.activeMatchId, (list) => {
     state.balls = list;
-    render();
+    render({ fromSnapshot: true });
   }, (err) => showToast(err.message || "Failed to load commentary"));
 }
 
@@ -247,7 +247,7 @@ function startDataSubscriptions() {
 
   unsubProfile = subscribeProfile(db, uid, state.isGuest, state.user?.displayName, (prof) => {
     state.profile = prof;
-    render();
+    render({ fromSnapshot: true });
   }, (err) => showToast(err.message || "Profile sync error"));
 
   unsubMatches = subscribeMatches(db, uid, state.isGuest, (list) => {
@@ -256,12 +256,12 @@ function startDataSubscriptions() {
       state.activeMatchId = list[0]?.id || null;
       subscribeBallsForActive();
     }
-    render();
+    render({ fromSnapshot: true });
   }, (err) => showToast(err.message || "Matches sync error"));
 
   unsubTournaments = subscribeTournaments(db, uid, state.isGuest, (list) => {
     state.tournaments = list || [];
-    render();
+    render({ fromSnapshot: true });
   }, () => {});
 }
 
@@ -2270,7 +2270,32 @@ function renderProfileTab() {
   return root;
 }
 
-function render() {
+let pendingSnapshotRender = false;
+const isEditableEl = (el) => {
+  if (!el || !el.tagName) return false;
+  if (el.tagName === "TEXTAREA") return true;
+  if (el.tagName !== "INPUT") return false;
+  const tp = (el.type || "text").toLowerCase();
+  return !["checkbox", "radio", "color", "file", "button", "submit", "reset", "range", "hidden"].includes(tp);
+};
+const isModalVisible = () => {
+  const mr = document.getElementById("modal-root");
+  return Boolean(mr && !mr.classList.contains("hidden") && mr.firstChild);
+};
+
+function flushPendingSnapshotRender() {
+  if (!pendingSnapshotRender) return;
+  if (isEditableEl(document.activeElement) || isModalVisible()) return;
+  pendingSnapshotRender = false;
+  render();
+}
+
+function render(opts = null) {
+  if (opts?.fromSnapshot && (isEditableEl(document.activeElement) || isModalVisible())) {
+    pendingSnapshotRender = true;
+    return;
+  }
+  pendingSnapshotRender = false;
   applyThemeAndDir();
   const root = document.getElementById("app");
   if (!root) return;
@@ -2421,3 +2446,71 @@ if ("speechSynthesis" in window) {
   window.speechSynthesis.getVoices();
   window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
 }
+
+// ---------- iOS Home Screen Standalone PWA Keyboard & Viewport Safeguards ----------
+(function setupIosKeyboardSupport() {
+  const isIosStandalone =
+    window.navigator.standalone === true ||
+    (/iP(hone|od|ad)/.test(navigator.userAgent) && window.matchMedia?.("(display-mode: standalone)").matches);
+
+  const syncViewportHeight = () => {
+    const vvH = window.visualViewport?.height || window.innerHeight;
+    if (vvH > 0) {
+      document.documentElement.style.setProperty("--vv-height", `${Math.round(vvH)}px`);
+    }
+  };
+  syncViewportHeight();
+  window.visualViewport?.addEventListener("resize", syncViewportHeight);
+  window.visualViewport?.addEventListener("scroll", syncViewportHeight);
+  window.addEventListener("resize", syncViewportHeight);
+  window.addEventListener("orientationchange", () => setTimeout(syncViewportHeight, 120));
+
+  // Flush any deferred Firestore snapshot re-render once user finishes typing or closes a modal
+  window.addEventListener("creaslive:modal-closed", () => {
+    setTimeout(flushPendingSnapshotRender, 40);
+  });
+  document.addEventListener("focusout", () => {
+    setTimeout(flushPendingSnapshotRender, 120);
+  });
+
+  // Scroll focused field into view inside modals so the keyboard never hides it
+  document.addEventListener("focusin", (e) => {
+    const target = e.target;
+    if (!isEditableEl(target)) return;
+    if (target.closest(".modal-body")) {
+      setTimeout(() => {
+        try { target.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_) {}
+      }, 260);
+    }
+  });
+
+  // On iOS standalone mode, returning from background can keep a ghost blinking caret with no keyboard.
+  // Blurring on resume lets the next tap cleanly summon the software keyboard.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && isIosStandalone && isEditableEl(document.activeElement)) {
+      document.activeElement.blur();
+      setTimeout(syncViewportHeight, 100);
+    }
+  });
+
+  // If the user taps an editable input that ALREADY holds focus while the keyboard is hidden
+  // (the classic iOS standalone WebKit blinking-cursor-no-keyboard state), cycle blur -> focus.
+  if (isIosStandalone) {
+    let lastRecoverAt = 0;
+    document.addEventListener("touchend", (e) => {
+      const target = e.target;
+      if (!isEditableEl(target)) return;
+      const vvH = window.visualViewport?.height || window.innerHeight;
+      const keyboardLikelyHidden = window.innerHeight - vvH < 80;
+      const now = Date.now();
+      if (document.activeElement === target && keyboardLikelyHidden && now - lastRecoverAt > 500) {
+        lastRecoverAt = now;
+        target.blur();
+        setTimeout(() => {
+          try { target.focus(); } catch (_) {}
+        }, 50);
+      }
+    }, { passive: true });
+  }
+})();
+
