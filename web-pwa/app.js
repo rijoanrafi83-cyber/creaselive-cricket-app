@@ -2461,7 +2461,6 @@ if ("speechSynthesis" in window) {
   };
   syncViewportHeight();
   window.visualViewport?.addEventListener("resize", syncViewportHeight);
-  window.visualViewport?.addEventListener("scroll", syncViewportHeight);
   window.addEventListener("resize", syncViewportHeight);
   window.addEventListener("orientationchange", () => setTimeout(syncViewportHeight, 120));
 
@@ -2469,19 +2468,17 @@ if ("speechSynthesis" in window) {
   window.addEventListener("creaslive:modal-closed", () => {
     setTimeout(flushPendingSnapshotRender, 40);
   });
-  document.addEventListener("focusout", () => {
-    setTimeout(flushPendingSnapshotRender, 120);
-  });
-
-  // Scroll focused field into view inside modals so the keyboard never hides it
-  document.addEventListener("focusin", (e) => {
-    const target = e.target;
-    if (!isEditableEl(target)) return;
-    if (target.closest(".modal-body")) {
-      setTimeout(() => {
-        try { target.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_) {}
-      }, 260);
-    }
+  document.addEventListener("focusout", (e) => {
+    setTimeout(() => {
+      flushPendingSnapshotRender();
+      // Reset stuck visualViewport offset on iOS standalone after keyboard dismissal
+      if (isIosStandalone && isEditableEl(e.target) && !isEditableEl(document.activeElement)) {
+        syncViewportHeight();
+        if (!isModalVisible()) {
+          window.scrollTo(0, Math.max(0, window.scrollY));
+        }
+      }
+    }, 120);
   });
 
   // On iOS standalone mode, returning from background can keep a ghost blinking caret with no keyboard.
@@ -2492,25 +2489,5 @@ if ("speechSynthesis" in window) {
       setTimeout(syncViewportHeight, 100);
     }
   });
-
-  // If the user taps an editable input that ALREADY holds focus while the keyboard is hidden
-  // (the classic iOS standalone WebKit blinking-cursor-no-keyboard state), cycle blur -> focus.
-  if (isIosStandalone) {
-    let lastRecoverAt = 0;
-    document.addEventListener("touchend", (e) => {
-      const target = e.target;
-      if (!isEditableEl(target)) return;
-      const vvH = window.visualViewport?.height || window.innerHeight;
-      const keyboardLikelyHidden = window.innerHeight - vvH < 80;
-      const now = Date.now();
-      if (document.activeElement === target && keyboardLikelyHidden && now - lastRecoverAt > 500) {
-        lastRecoverAt = now;
-        target.blur();
-        setTimeout(() => {
-          try { target.focus(); } catch (_) {}
-        }, 50);
-      }
-    }, { passive: true });
-  }
 })();
 
