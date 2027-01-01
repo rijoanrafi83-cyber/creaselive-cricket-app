@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -44,6 +45,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -69,6 +71,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.CricketMatch
@@ -186,6 +189,7 @@ fun MatchesScreen(
         item {
             Card(
                 shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, Color(0x55476072)),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -207,9 +211,19 @@ fun MatchesScreen(
                             .matchParentSize()
                             .background(
                                 Brush.verticalGradient(
-                                    0.0f to Color(0x400A1116),
-                                    0.5f to Color(0xAA0A1116),
-                                    1.0f to Color(0xEE0A1116)
+                                    0.0f to Color(0x38080E12),
+                                    0.46f to Color(0x9E080E12),
+                                    1.0f to Color(0xF0080E12)
+                                )
+                            )
+                    )
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(Color(0x2810B981), Color.Transparent),
+                                    radius = 520f
                                 )
                             )
                     )
@@ -254,7 +268,11 @@ fun MatchesScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Spacer(Modifier.height(12.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Button(
                                     onClick = onNewMatchClick,
                                     shape = RoundedCornerShape(14.dp),
@@ -269,13 +287,18 @@ fun MatchesScreen(
                                     Text(strings.newMatch, fontWeight = FontWeight.Bold)
                                 }
                                 FilledTonalButton(
-                                    onClick = { showCreateTournamentDialog = true },
+                                    onClick = onOpenRules,
                                     shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.testTag("hero_new_tournament_button")
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = Color(0xB8111D25),
+                                        contentColor = Color(0xFFECF3F8)
+                                    ),
+                                    border = BorderStroke(1.dp, Color(0x38FFFFFF)),
+                                    modifier = Modifier.testTag("matches_mcc_rules_button")
                                 ) {
-                                    Icon(Icons.Rounded.EmojiEvents, contentDescription = null, modifier = Modifier.size(17.dp))
+                                    Icon(Icons.Rounded.Gavel, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("New Tournament", fontWeight = FontWeight.SemiBold)
+                                    Text(strings.mccRules, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -323,44 +346,54 @@ fun MatchesScreen(
             }
         }
 
-        // Section header
+        // Section header & symmetric 50/50 quick tools strip
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(strings.yourMatches, style = MaterialTheme.typography.headlineMedium)
-                    FilledTonalButton(
-                        onClick = onOpenRules,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("matches_mcc_rules_button")
-                    ) {
-                        Text(strings.mccRules, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilledTonalButton(
                         onClick = { showCreateTournamentDialog = true },
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("matches_create_tournament_button")
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("matches_create_tournament_button")
                     ) {
                         Icon(Icons.Rounded.EmojiEvents, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Create Tournament", style = MaterialTheme.typography.labelMedium)
+                        Text("Tournament", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     FilledTonalButton(
                         onClick = { showDlsDialog = true },
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("matches_dls_button")
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("matches_dls_button")
                     ) {
                         Icon(Icons.Rounded.WaterDrop, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("DLS Calculator", style = MaterialTheme.typography.labelMedium)
+                        Text("DLS Calculator", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(strings.yourMatches, style = MaterialTheme.typography.headlineMedium)
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        shape = RoundedCornerShape(99.dp)
+                    ) {
+                        Text(
+                            text = "${allSuccessMatches.size} ${if (allSuccessMatches.size == 1) "match" else "matches"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
                     }
                 }
             }
@@ -734,9 +767,14 @@ private fun MatchSummaryCard(
     val inn1 = snap.innings1
     val inn2 = snap.innings2
     val activeInn = snap.activeInnings
-    ElevatedCard(
+    Card(
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.elevatedCardColors(
+        border = BorderStroke(
+            width = if (isSelected) 1.25.dp else 1.dp,
+            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.outlineVariant
+        ),
+        colors = CardDefaults.cardColors(
             containerColor = if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh
             else MaterialTheme.colorScheme.surfaceContainer
         ),
@@ -745,7 +783,7 @@ private fun MatchSummaryCard(
             .clickable(onClick = onClick)
             .testTag("match_card_${match.id}")
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -873,35 +911,68 @@ private fun MatchSummaryCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = inn1.battingTeam,
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = "${inn1.runs}/${inn1.wickets} (${inn1.oversText})",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(
+                            text = "${inn1.runs}/${inn1.wickets}",
+                            style = MaterialTheme.typography.displaySmall.copy(fontSize = 25.sp, lineHeight = 27.sp),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "(${inn1.oversText})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 3.dp),
+                            maxLines = 1
+                        )
+                    }
                 }
                 Text(
                     text = "VS",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                     modifier = Modifier.padding(horizontal = 8.dp)
                 )
-                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = inn2?.battingTeam ?: inn1.bowlingTeam,
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = if (inn2 != null) "${inn2.runs}/${inn2.wickets} (${inn2.oversText})" else "Yet to bat",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = if (inn2 != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (inn2 != null) {
+                        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(
+                                text = "${inn2.runs}/${inn2.wickets}",
+                                style = MaterialTheme.typography.displaySmall.copy(fontSize = 25.sp, lineHeight = 27.sp),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "(${inn2.oversText})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 3.dp),
+                                maxLines = 1
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "Yet to bat",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
 
@@ -913,6 +984,8 @@ private fun MatchSummaryCard(
                     battingProbability = prob
                 )
             }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

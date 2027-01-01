@@ -2267,7 +2267,7 @@ function renderProfileTab() {
       el("span", {
         className: "tiny muted mono",
         style: { marginTop: "6px", opacity: "0.75" },
-        text: `CreaseLive Web v28 • ${isStandaloneIos() ? "Standalone" : "Browser"}`
+        text: `CreaseLive Web v29 • ${isStandaloneIos() ? "Standalone" : "Browser"}`
       })
     ])
   ]));

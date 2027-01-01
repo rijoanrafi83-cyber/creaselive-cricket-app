@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -232,13 +233,14 @@ fun LiveScoreScreen(
     val scoreboardHeader: @Composable () -> Unit = {
             Card(
                 shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    Column(
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .matchParentSize()
                             .background(
                                 Brush.linearGradient(
                                     listOf(
@@ -247,6 +249,23 @@ fun LiveScoreScreen(
                                     )
                                 )
                             )
+                    )
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                        Color.Transparent
+                                    ),
+                                    radius = 520f
+                                )
+                            )
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
                             .padding(16.dp)
                     ) {
                     Row(
@@ -481,12 +500,31 @@ fun LiveScoreScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        StatMiniChip(strings.partnership, "${inn.partnershipRuns} (${inn.partnershipBalls})")
-                        val penText = if (inn.penalties > 0) " p${inn.penalties}" else ""
-                        StatMiniChip(strings.extras, "${inn.extrasTotal} (w${inn.wides} nb${inn.noBalls} b${inn.byes} lb${inn.legByes}$penText)")
-                        StatMiniChip(strings.drsLeft, "${inn.battingCode} ${inn.drsRemainingBatting} • ${inn.bowlingCode} ${inn.drsRemainingBowling}")
+                        Box(modifier = Modifier.weight(1f)) {
+                            StatMiniChip(strings.partnership, "${inn.partnershipRuns} (${inn.partnershipBalls})")
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(26.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant)
+                        )
+                        Box(modifier = Modifier.weight(1.25f)) {
+                            val penText = if (inn.penalties > 0) " p${inn.penalties}" else ""
+                            StatMiniChip(strings.extras, "${inn.extrasTotal} (w${inn.wides} nb${inn.noBalls} b${inn.byes} lb${inn.legByes}$penText)")
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(26.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant)
+                        )
+                        Box(modifier = Modifier.weight(1f)) {
+                            StatMiniChip(strings.drsLeft, "${inn.battingCode} ${inn.drsRemainingBatting} • ${inn.bowlingCode} ${inn.drsRemainingBowling}")
+                        }
                     }
                     if (snap.pitchCondition.isNotBlank() || snap.umpires.isNotBlank()) {
                         Spacer(Modifier.height(6.dp))
@@ -641,6 +679,7 @@ fun LiveScoreScreen(
     val scoringKeypadCard: @Composable () -> Unit = {
             Card(
                 shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -1179,9 +1218,9 @@ fun LiveScoreScreen(
 
 @Composable
 private fun StatMiniChip(label: String, value: String) {
-    Column {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1197,43 +1236,60 @@ private fun BatterLine(
     showStar: Boolean,
     onClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+    Surface(
+        onClick = onClick,
+        color = if (isStriker) MaterialTheme.colorScheme.primary.copy(alpha = 0.11f) else Color.Transparent,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Row(modifier = Modifier.weight(2f), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier.weight(2f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (isStriker) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .background(BroadcastGold, androidx.compose.foundation.shape.CircleShape)
+                    )
+                }
+                Text(
+                    text = if (showStar) "$name *" else name,
+                    style = if (isStriker) MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold) else MaterialTheme.typography.bodyLarge,
+                    color = if (isStriker) BroadcastGold else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Text(
-                text = if (showStar) "$name *" else name,
-                style = if (isStriker) MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold) else MaterialTheme.typography.bodyLarge,
-                color = if (isStriker) BroadcastGold else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                text = "$runs($balls)",
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.width(64.dp),
+                textAlign = TextAlign.End
+            )
+            Text(
+                text = "$fours/$sixes",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(50.dp),
+                textAlign = TextAlign.End
+            )
+            Text(
+                text = "%.0f".format(sr),
+                style = MaterialTheme.typography.labelMedium,
+                color = if (sr >= 150.0) PitchEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(50.dp),
+                textAlign = TextAlign.End
             )
         }
-        Text(
-            text = "$runs($balls)",
-            style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.width(64.dp),
-            textAlign = TextAlign.End
-        )
-        Text(
-            text = "$fours/$sixes",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(50.dp),
-            textAlign = TextAlign.End
-        )
-        Text(
-            text = "%.0f".format(sr),
-            style = MaterialTheme.typography.labelMedium,
-            color = if (sr >= 150.0) PitchEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(50.dp),
-            textAlign = TextAlign.End
-        )
     }
 }
 
@@ -1251,6 +1307,10 @@ private fun ScorePadKey(
         onClick = onClick,
         enabled = enabled,
         color = if (enabled) containerColor else containerColor.copy(alpha = 0.35f),
+        border = BorderStroke(
+            1.dp,
+            if (enabled) Color.White.copy(alpha = 0.11f) else Color.White.copy(alpha = 0.03f)
+        ),
         shape = RoundedCornerShape(14.dp),
         modifier = modifier.height(62.dp)
     ) {
@@ -1260,13 +1320,13 @@ private fun ScorePadKey(
         ) {
             Text(
                 text = mainText,
-                style = MaterialTheme.typography.headlineMedium.copy(fontSize = 26.sp),
+                style = MaterialTheme.typography.displaySmall.copy(fontSize = 27.sp, lineHeight = 27.sp, fontWeight = FontWeight.ExtraBold),
                 color = if (enabled) contentColor else contentColor.copy(alpha = 0.45f)
             )
             Text(
                 text = subText,
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                color = if (enabled) contentColor.copy(alpha = 0.8f) else contentColor.copy(alpha = 0.35f)
+                color = if (enabled) contentColor.copy(alpha = 0.85f) else contentColor.copy(alpha = 0.35f)
             )
         }
     }
@@ -1283,6 +1343,7 @@ private fun ExtraKey(
         onClick = onClick,
         enabled = enabled,
         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (enabled) 1f else 0.4f),
+        border = BorderStroke(1.dp, BroadcastGold.copy(alpha = if (enabled) 0.36f else 0.12f)),
         shape = RoundedCornerShape(12.dp),
         modifier = modifier.height(48.dp)
     ) {

@@ -1,4 +1,4 @@
-const CACHE_NAME = "creaslive-pwa-v28";
+const CACHE_NAME = "creaslive-pwa-v29";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
