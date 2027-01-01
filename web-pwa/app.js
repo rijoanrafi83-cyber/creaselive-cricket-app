@@ -2264,7 +2264,7 @@ function renderProfileTab() {
     el("div", { className: "stack-0" }, [
       el("strong", { className: "small", text: tr.installTitle }),
       el("p", { className: "tiny muted", style: { margin: 0 }, text: tr.installBody }),
-      el("span", { className: "tiny muted mono", style: { marginTop: "6px", opacity: "0.7" }, text: "CreaseLive Web v26" })
+      el("span", { className: "tiny muted mono", style: { marginTop: "6px", opacity: "0.7" }, text: "CreaseLive Web v27" })
     ])
   ]));
 
@@ -2476,7 +2476,13 @@ if ("speechSynthesis" in window) {
       if (isIosStandalone && isEditableEl(e.target) && !isEditableEl(document.activeElement)) {
         syncViewportHeight();
         if (!isModalVisible()) {
-          window.scrollTo(0, Math.max(0, window.scrollY));
+          window.scrollTo(0, 0);
+        }
+        const shell = document.getElementById("app");
+        if (shell) {
+          shell.style.transform = "translateZ(0)";
+          void shell.offsetHeight;
+          shell.style.transform = "";
         }
       }
     }, 120);

@@ -113,9 +113,9 @@ html, body {
 }
 
 button, input, textarea, select { font: inherit; color: inherit; }
-input, textarea, select {
-  -webkit-user-select: text;
-  user-select: text;
+input, textarea, select, [contenteditable="true"] {
+  -webkit-user-select: text !important;
+  user-select: text !important;
   touch-action: manipulation;
 }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible {
@@ -353,7 +353,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 /* Main App Shell */
-.app-shell { min-height: 100vh; display: flex; flex-direction: column; overflow-x: clip; }
+.app-shell { min-height: 100vh; display: flex; flex-direction: column; }
 .app-main-layout { display: flex; flex-direction: column; min-height: 100vh; }
 .topbar {
   position: sticky;
@@ -852,7 +852,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   border: 1px solid var(--outline);
   background: var(--surface);
   padding: 8px 12px; font-size: 16px; outline: none;
-  -webkit-user-select: text; user-select: text;
+  -webkit-user-select: text !important; user-select: text !important;
   touch-action: manipulation;
 }
 input.input, textarea.input { -webkit-appearance: none; appearance: none; }
@@ -869,7 +869,7 @@ input.input, textarea.input { -webkit-appearance: none; appearance: none; }
 .search-box input {
   flex: 1; border: 0; background: transparent; outline: none;
   font-size: 16px; -webkit-appearance: none; appearance: none;
-  -webkit-user-select: text; user-select: text;
+  -webkit-user-select: text !important; user-select: text !important;
   touch-action: manipulation;
 }
 
@@ -1598,6 +1598,9 @@ table.sc-table td { padding: 9px 4px; border-bottom: 1px solid var(--outline-sof
 
 /* iOS WebKit / Home Screen Standalone PWA keyboard & caret coordinate reliability */
 @supports (-webkit-touch-callout: none) {
+  html, body {
+    overscroll-behavior-y: none;
+  }
   .modal-backdrop {
     background: rgba(6, 11, 14, 0.88);
     backdrop-filter: none;
@@ -1605,7 +1608,7 @@ table.sc-table td { padding: 9px 4px; border-bottom: 1px solid var(--outline-sof
     align-items: flex-start;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
-    padding: 20px 10px calc(28px + env(safe-area-inset-bottom));
+    padding: calc(16px + env(safe-area-inset-top)) 10px calc(28px + env(safe-area-inset-bottom));
   }
   .modal-sheet {
     max-height: none;
