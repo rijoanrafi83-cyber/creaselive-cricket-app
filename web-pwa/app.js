@@ -2264,7 +2264,11 @@ function renderProfileTab() {
     el("div", { className: "stack-0" }, [
       el("strong", { className: "small", text: tr.installTitle }),
       el("p", { className: "tiny muted", style: { margin: 0 }, text: tr.installBody }),
-      el("span", { className: "tiny muted mono", style: { marginTop: "6px", opacity: "0.7" }, text: "CreaseLive Web v27" })
+      el("span", {
+        className: "tiny muted mono",
+        style: { marginTop: "6px", opacity: "0.75" },
+        text: `CreaseLive Web v28 • ${isStandaloneIos() ? "Standalone" : "Browser"}`
+      })
     ])
   ]));
 
@@ -2465,11 +2469,23 @@ if ("speechSynthesis" in window) {
   window.addEventListener("resize", syncViewportHeight);
   window.addEventListener("orientationchange", () => setTimeout(syncViewportHeight, 120));
 
+  const setFocusClass = (node, active) => {
+    if (!isEditableEl(node)) return;
+    node.classList.toggle("input-focused", active);
+    const searchBox = node.closest?.(".search-box");
+    if (searchBox) searchBox.classList.toggle("input-focused", active);
+  };
+
+  document.addEventListener("focusin", (e) => {
+    setFocusClass(e.target, true);
+  });
+
   // Flush any deferred Firestore snapshot re-render once user finishes typing or closes a modal
   window.addEventListener("creaslive:modal-closed", () => {
     setTimeout(flushPendingSnapshotRender, 40);
   });
   document.addEventListener("focusout", (e) => {
+    setFocusClass(e.target, false);
     setTimeout(() => {
       flushPendingSnapshotRender();
       // Reset stuck visualViewport offset on iOS standalone after keyboard dismissal
@@ -2478,15 +2494,32 @@ if ("speechSynthesis" in window) {
         if (!isModalVisible()) {
           window.scrollTo(0, 0);
         }
-        const shell = document.getElementById("app");
-        if (shell) {
-          shell.style.transform = "translateZ(0)";
-          void shell.offsetHeight;
-          shell.style.transform = "";
-        }
       }
     }, 120);
   });
+
+  // Synchronous user-gesture focus assist for iOS standalone mode (no setTimeout, no preventDefault)
+  if (isIosStandalone) {
+    let downX = 0;
+    let downY = 0;
+    let downTarget = null;
+    document.addEventListener("pointerdown", (e) => {
+      downX = e.clientX;
+      downY = e.clientY;
+      downTarget = e.target;
+    }, { passive: true });
+    document.addEventListener("pointerup", (e) => {
+      const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
+      if (moved > 10) return;
+      const raw = downTarget || e.target;
+      downTarget = null;
+      const target = isEditableEl(raw) ? raw : raw?.closest?.(".search-box")?.querySelector?.("input");
+      if (!target || !isEditableEl(target)) return;
+      if (document.activeElement !== target) {
+        target.focus();
+      }
+    }, { passive: true });
+  }
 
   // On iOS standalone mode, returning from background can keep a ghost blinking caret with no keyboard.
   // Blurring on resume lets the next tap cleanly summon the software keyboard.
