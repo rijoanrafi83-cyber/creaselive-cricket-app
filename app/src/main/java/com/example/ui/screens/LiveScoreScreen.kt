@@ -648,6 +648,86 @@ fun LiveScoreScreen(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    // Scorer Tools — cleanly aligned right above Score Delivery for quick shot direction & modifiers
+                    if (canScore) {
+                        val scorerToolsTitle = when (strings.language) {
+                            AppLanguage.BENGALI -> "স্কোরার টুলস"
+                            AppLanguage.HINDI -> "स्कोरर टूल्स"
+                            AppLanguage.URDU -> "اسکورر ٹولز"
+                            AppLanguage.ENGLISH -> "SCORER TOOLS"
+                        }
+                        val activeToolBadge = when {
+                            shortRunArmed && logShotZone -> "${strings.shortRun} • ${strings.wagonWheel}"
+                            shortRunArmed -> "${strings.shortRun} (-1)"
+                            logShotZone -> "${strings.wagonWheel} ON"
+                            else -> null
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = scorerToolsTitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (activeToolBadge != null) {
+                                    Text(
+                                        text = activeToolBadge,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (shortRunArmed) BroadcastGold else MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FilterChip(
+                                    selected = shortRunArmed,
+                                    onClick = { shortRunArmed = !shortRunArmed },
+                                    leadingIcon = { Icon(Icons.Rounded.RemoveCircleOutline, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text(strings.shortRun, style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.testTag("toggle_short_run_chip")
+                                )
+                                FilterChip(
+                                    selected = logShotZone,
+                                    onClick = { logShotZone = !logShotZone },
+                                    leadingIcon = { Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text(strings.wagonWheel, style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.testTag("toggle_shot_zone_chip")
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { showDrsDialog = true },
+                                    leadingIcon = { Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text(strings.drsReview, style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.testTag("open_drs_chip")
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { showManageSquadsDialog = true },
+                                    leadingIcon = { Icon(Icons.Rounded.Group, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text(strings.dialogs.manageSquadsButton, style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.testTag("open_manage_squads_chip")
+                                )
+                                FilterChip(
+                                    selected = snap.dlsAppliedTarget > 0,
+                                    onClick = { showDlsDialog = true },
+                                    label = { Text("DLS", style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.testTag("open_dls_chip")
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -664,59 +744,6 @@ fun LiveScoreScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = BroadcastGold
                             )
-                        }
-                    }
-
-                    // Pro Scorer Modifiers: Short Run, Wagon Wheel, DRS Review + Commentary Lang
-                    if (canScore) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FilterChip(
-                                selected = shortRunArmed,
-                                onClick = { shortRunArmed = !shortRunArmed },
-                                leadingIcon = { Icon(Icons.Rounded.RemoveCircleOutline, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                label = { Text(strings.shortRun, style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.testTag("toggle_short_run_chip")
-                            )
-                            FilterChip(
-                                selected = logShotZone,
-                                onClick = { logShotZone = !logShotZone },
-                                leadingIcon = { Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                label = { Text(strings.wagonWheel, style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.testTag("toggle_shot_zone_chip")
-                            )
-                            FilterChip(
-                                selected = false,
-                                onClick = { showDrsDialog = true },
-                                leadingIcon = { Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                label = { Text(strings.drsReview, style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.testTag("open_drs_chip")
-                            )
-                            FilterChip(
-                                selected = false,
-                                onClick = { showManageSquadsDialog = true },
-                                leadingIcon = { Icon(Icons.Rounded.Group, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                label = { Text(strings.dialogs.manageSquadsButton, style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.testTag("open_manage_squads_chip")
-                            )
-                            FilterChip(
-                                selected = snap.dlsAppliedTarget > 0,
-                                onClick = { showDlsDialog = true },
-                                label = { Text("DLS", style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.testTag("open_dls_chip")
-                            )
-                            AppLanguage.entries.forEach { lang ->
-                                FilterChip(
-                                    selected = commentaryLanguage == lang,
-                                    onClick = { onSelectCommentaryLanguage(lang) },
-                                    label = { Text(lang.nativeLabel, style = MaterialTheme.typography.labelSmall) },
-                                    modifier = Modifier.testTag("score_comm_lang_${lang.code}")
-                                )
-                            }
                         }
                     }
 
@@ -881,6 +908,41 @@ fun LiveScoreScreen(
             }
     }
 
+    val commentaryLanguageCard: @Composable () -> Unit = {
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = strings.commentaryLanguageLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AppLanguage.entries.forEach { lang ->
+                        FilterChip(
+                            selected = commentaryLanguage == lang,
+                            onClick = { onSelectCommentaryLanguage(lang) },
+                            label = { Text(lang.nativeLabel, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("score_comm_lang_${lang.code}")
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     val hasBanner = match.statusEnum == MatchStatus.COMPLETED ||
         match.statusEnum == MatchStatus.INNINGS_BREAK ||
         (snap.needNewBowler && canScore)
@@ -909,6 +971,7 @@ fun LiveScoreScreen(
                 ) {
                     item { battersBowlerCard() }
                     item { currentOverCard() }
+                    if (canScore) item { commentaryLanguageCard() }
                     item { Spacer(Modifier.height(64.dp)) }
                 }
             }
@@ -923,6 +986,7 @@ fun LiveScoreScreen(
                 item { scoringKeypadCard() }
                 item { battersBowlerCard() }
                 item { currentOverCard() }
+                if (canScore) item { commentaryLanguageCard() }
                 item { Spacer(Modifier.height(80.dp)) }
             }
         }

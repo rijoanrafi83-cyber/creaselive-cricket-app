@@ -1411,16 +1411,78 @@ function renderScoreTab() {
     ]));
   }
 
-  // Scoring Pad — directly below the score header so runs & wickets remain visible while scoring
+  // Scorer Tools aligned right above Score Delivery for quick shot direction & modifiers
+  const zoneMeta = SHOT_ZONES.find((z) => z.id === state.selectedShotZone);
+  const activeToolStatus = (() => {
+    if (state.shortRunNext && zoneMeta) return `${tr.shortRun} (-1) • ${zoneMeta.shortLabel}`;
+    if (state.shortRunNext) return `${tr.shortRun} (-1) armed`;
+    if (zoneMeta) return `${zoneMeta.shortLabel}`;
+    return "";
+  })();
+
   const primaryRuns = [
     [0, tr.dot, "pad-0"], [1, tr.run, "pad-123"], [2, tr.runs, "pad-123"], [3, tr.runs, "pad-123"]
   ];
   mainPane.appendChild(el("div", { className: "card" }, [
+    el("div", { className: "scorer-tools-section" }, [
+      el("div", { className: "scorer-tools-head" }, [
+        el("span", { className: "field-label", text: tr.scorerTools || "Scorer Tools" }),
+        activeToolStatus
+          ? el("span", {
+              className: state.shortRunNext ? "scorer-tools-badge warn" : "scorer-tools-badge",
+              text: activeToolStatus
+            })
+          : null
+      ]),
+      el("div", { className: "chip-scroll" }, [
+        el("button", {
+          type: "button",
+          className: state.shortRunNext ? "chip chip-warn" : "chip",
+          text: `${tr.shortRun} (-1)${state.shortRunNext ? " ✓" : ""}`,
+          onClick: () => { state.shortRunNext = !state.shortRunNext; render(); }
+        }),
+        el("button", {
+          type: "button",
+          className: state.selectedShotZone ? "chip chip-active" : "chip",
+          text: zoneMeta ? zoneMeta.shortLabel : tr.wagonWheel,
+          onClick: () => openShotZoneModal({
+            currentZone: state.selectedShotZone,
+            onSelect: (z) => { state.selectedShotZone = z; render(); },
+            onClear: () => { state.selectedShotZone = null; render(); }
+          })
+        }),
+        el("button", {
+          type: "button", className: "chip", text: tr.drsReview,
+          disabled: locked,
+          onClick: () => openDrsModal({
+            inn,
+            onApply: async (team, outcome) => {
+              const next = decodeSnapshot(m.snapshotJson);
+              const nInn = activeInnings(next);
+              if (outcome === "LOST") {
+                if (team === "BAT") nInn.drsb = Math.max(0, nInn.drsb - 1);
+                else nInn.drsw = Math.max(0, nInn.drsw - 1);
+              }
+              await saveSnapshotPatch(m, next);
+              showBannerAlert("DRS Verdict", `${team === "BAT" ? nInn.bt : nInn.blt}: ${outcome}`, false);
+            }
+          })
+        }),
+        el("button", {
+          type: "button", className: "chip", text: "DLS",
+          disabled: locked,
+          onClick: () => openDlsCalculatorModal({ activeMatch: m, snap, t: tr, lang: state.appLang, onApply: applyDlsToMatch })
+        }),
+        el("button", {
+          type: "button", className: "chip", text: tr.manageSquads,
+          onClick: () => promptManageSquads(m, snap)
+        })
+      ])
+    ]),
+    el("div", { className: "form-subdivider scorer-tools-divider" }),
     el("div", { className: "row-between tiny muted", style: { marginBottom: "10px" } }, [
       el("strong", { text: (locked ? tr.scoringLocked : tr.scoreDelivery).toUpperCase() }),
-      state.shortRunNext
-        ? el("span", { className: "gold-text", text: "Short Run -1 armed" })
-        : (m.target > 0 && !locked ? el("span", { className: "gold-text mono", text: `TARGET ${m.target}` }) : null)
+      m.target > 0 && !locked ? el("span", { className: "gold-text mono", text: `TARGET ${m.target}` }) : null
     ]),
     el("div", { className: "pad-runs" },
       primaryRuns.map(([num, lbl, cls]) => el("button", {
@@ -1559,68 +1621,17 @@ function renderScoreTab() {
   // Current Over Strip
   sidePane.appendChild(currentOverStrip(inn, tr));
 
-  // Pro Scorer Modifiers + independent commentary language chips (clearly separated)
-  const zoneMeta = SHOT_ZONES.find((z) => z.id === state.selectedShotZone);
-  sidePane.appendChild(el("div", { className: "card stack-sm" }, [
-    el("div", { className: "stack-xs" }, [
-      el("span", { className: "field-label", text: "Scorer Tools" }),
-      el("div", { className: "chip-scroll" }, [
-        el("button", {
-          type: "button",
-          className: state.shortRunNext ? "chip chip-warn" : "chip",
-          text: `${tr.shortRun} (-1)${state.shortRunNext ? " ✓" : ""}`,
-          onClick: () => { state.shortRunNext = !state.shortRunNext; render(); }
-        }),
-        el("button", {
-          type: "button",
-          className: state.selectedShotZone ? "chip chip-active" : "chip",
-          text: zoneMeta ? zoneMeta.shortLabel : tr.wagonWheel,
-          onClick: () => openShotZoneModal({
-            currentZone: state.selectedShotZone,
-            onSelect: (z) => { state.selectedShotZone = z; render(); },
-            onClear: () => { state.selectedShotZone = null; render(); }
-          })
-        }),
-        el("button", {
-          type: "button", className: "chip", text: tr.drsReview,
-          disabled: locked,
-          onClick: () => openDrsModal({
-            inn,
-            onApply: async (team, outcome) => {
-              const next = decodeSnapshot(m.snapshotJson);
-              const nInn = activeInnings(next);
-              if (outcome === "LOST") {
-                if (team === "BAT") nInn.drsb = Math.max(0, nInn.drsb - 1);
-                else nInn.drsw = Math.max(0, nInn.drsw - 1);
-              }
-              await saveSnapshotPatch(m, next);
-              showBannerAlert("DRS Verdict", `${team === "BAT" ? nInn.bt : nInn.blt}: ${outcome}`, false);
-            }
-          })
-        }),
-        el("button", {
-          type: "button", className: "chip", text: "DLS",
-          disabled: locked,
-          onClick: () => openDlsCalculatorModal({ activeMatch: m, snap, t: tr, lang: state.appLang, onApply: applyDlsToMatch })
-        }),
-        el("button", {
-          type: "button", className: "chip", text: tr.manageSquads,
-          onClick: () => promptManageSquads(m, snap)
-        })
-      ])
-    ]),
-    el("div", { className: "form-subdivider" }),
-    el("div", { className: "stack-xs" }, [
-      el("span", { className: "field-label", text: tr.commLangLabel }),
-      el("div", { className: "chip-scroll" },
-        LANGUAGES.map((l) => el("button", {
-          type: "button",
-          className: state.commLang === l.code ? "chip chip-accent" : "chip",
-          text: l.native,
-          onClick: () => { state.commLang = l.code; localStorage.setItem("cl_comm_lang", l.code); render(); }
-        }))
-      )
-    ])
+  // Independent Commentary Language selector remains below This Over
+  sidePane.appendChild(el("div", { className: "card stack-xs" }, [
+    el("span", { className: "field-label", text: tr.commLangLabel }),
+    el("div", { className: "chip-scroll" },
+      LANGUAGES.map((l) => el("button", {
+        type: "button",
+        className: state.commLang === l.code ? "chip chip-accent" : "chip",
+        text: l.native,
+        onClick: () => { state.commLang = l.code; localStorage.setItem("cl_comm_lang", l.code); render(); }
+      }))
+    )
   ]));
 
   return root;

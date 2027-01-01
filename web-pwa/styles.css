@@ -1263,6 +1263,34 @@ table.sc-table td { padding: 9px 4px; border-bottom: 1px solid var(--outline-sof
   background: var(--outline-soft);
   margin: 2px 0;
 }
+.scorer-tools-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.scorer-tools-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.scorer-tools-badge {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.scorer-tools-badge.warn {
+  color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 14%, transparent);
+}
+.scorer-tools-divider {
+  margin: 12px 0 10px;
+}
 .team-code-row {
   display: grid;
   grid-template-columns: 1.8fr 1fr;
